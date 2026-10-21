@@ -50,15 +50,17 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         @Override
         public BlockStateModel bake(ModelBaker baker) {
             Material.Baked water = baker.materials().get(new Material(Identifier.withDefaultNamespace("block/water_still")), () -> "watershed:stream_bed");
+            Material.Baked flow = baker.materials().get(new Material(Identifier.withDefaultNamespace("block/water_flow")), () -> "watershed:stream_bed");
             Material.Baked dirt = baker.materials().get(new Material(Identifier.withDefaultNamespace("block/dirt")), () -> "watershed:stream_bed");
-            return new StreamBedModel(water, dirt);
+            return new StreamBedModel(water, flow, dirt);
         }
     }
 
-    private final Material.Baked water, particle;
+    private final Material.Baked water, flow, particle;
 
-    StreamBedModel(Material.Baked water, Material.Baked particle) {
+    StreamBedModel(Material.Baked water, Material.Baked flow, Material.Baked particle) {
         this.water = water;
+        this.flow = flow;
         this.particle = particle;
     }
 
@@ -121,6 +123,30 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 float a0 = i / 16f, a1 = (i + 1) / 16f;
                 if (d.getAxis() == Direction.Axis.X) box(q, qb, src, d, 0, floor, a0, 1, 1, a1, true);
                 else box(q, qb, src, d, a0, floor, 0, a1, 1, 1, true);
+            }
+        }
+        // over a ledge (AdventurAgent: the groove stopped at a 1-block step): where the groove leaves the block on a side
+        // whose neighbour isn't solid, the water falls down that side face to the block's foot (the bed below)
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos np = pos.relative(d);
+            BlockState ns = level.getBlockState(np);
+            if (ns.isSolidRender() || !ns.getFluidState().isEmpty()) continue;   // (into a stream or lake: no fall)
+            for (int i = 0; i < 16; i++) {
+                int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
+                int ox = px + d.getStepX(), oz = pz + d.getStepZ();
+                if (!at(m, px, pz) || !at(m, ox, oz)) continue;
+                float a0 = i / 16f, a1 = (i + 1) / 16f, e = 0.004f;
+                q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);
+                if (d.getAxis() == Direction.Axis.X) {
+                    float x = d == Direction.EAST ? 1 + e : -e;
+                    q.setCubeFace(d, x, 0, a0, x, WATER, a1);
+                } else {
+                    float z = d == Direction.SOUTH ? 1 + e : -e;
+                    q.setCubeFace(d, a0, 0, z, a1, WATER, z);
+                }
+                q.bakeUvsFromPosition();
+                q.setAmbientOcclusion(false);
+                qb.addUnculledFace(q.toBakedQuad());
             }
         }
         BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
