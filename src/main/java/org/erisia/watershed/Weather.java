@@ -114,7 +114,18 @@ public final class Weather {
         long t = level.getGameTime();
         int life = 6000, steps = life / RainCells.STEP + 2;
         float[] path = new float[2 * steps];
+        // (born a fifth of a life ago, so it's at full strength now: started upwind, to be over (x, z) now; AdventurAgent
+        // found it 150 blocks downwind)
         double px = x, pz = z;
+        for (int k = 0; k < 4; k++) {
+            double u = sample(windU, px, pz) * RainCells.DRIFT / 20, v = sample(windV, px, pz) * RainCells.DRIFT / 20, m = Math.hypot(u, v);
+            if (m > RainCells.VMAX) {
+                u *= RainCells.VMAX / m;
+                v *= RainCells.VMAX / m;
+            }
+            px = x - u * life / 5;
+            pz = z - v * life / 5;
+        }
         for (int k = 0; k < steps; k++) {
             path[2 * k] = (float) px;
             path[2 * k + 1] = (float) pz;
@@ -126,7 +137,6 @@ public final class Weather {
             px += u * RainCells.STEP;
             pz += v * RainCells.STEP;
         }
-        // (born a fifth of a life ago, so it's at full strength now)
         RainCells.Cell c = new RainCells.Cell(-1 - forced.size(), t - life / 5, life, thunder ? 110 : 70, thunder ? 1.5f : 1f, thunder, path);
         forced.add(c);
         return c;
