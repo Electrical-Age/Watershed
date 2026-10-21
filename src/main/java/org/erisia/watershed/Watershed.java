@@ -47,6 +47,9 @@ public final class Watershed {
     static final ArrayDeque<Long> queue = new ArrayDeque<>();
     static boolean auto;
     static Path dir;
+    static Compute compute;
+    /** Exclusion radius round each logout position (blocks). */
+    static final double RADIUS = 96;
 
     public Watershed(IEventBus modBus) {
         Registry.register(modBus);
@@ -54,6 +57,7 @@ public final class Watershed {
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, Watershed::tick);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, Watershed::loggedOut);
     }
 
     static void started(ServerStartedEvent e) {
@@ -64,13 +68,86 @@ public final class Watershed {
                 network = Network.load(p);
                 LOG.info("Watershed: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakeKeys.length,
                     network.exclusions.size());
-            } else LOG.info("Watershed: no network at {}", p);
+                loadExtraExclusions();
+            } else {
+                LOG.info("Watershed: no network at {}", p);
+                // the world computes its own (step 2a), unless world/watershed/no-compute exists
+                if (!Files.exists(dir.resolve("no-compute"))) startCompute(e.getServer());
+            }
             Path done = dir.resolve("painted.txt");
             if (Files.exists(done)) for (String l : Files.readAllLines(done)) if (!l.isBlank()) painted.add(Long.parseLong(l.trim()));
             Path a = dir.resolve("auto");
             auto = Files.exists(a);
         } catch (IOException | RuntimeException ex) {
             LOG.error("Watershed: could not load {}", p, ex);
+        }
+    }
+
+    /** The domain: the world border's square (centred on 0), at most 16384 blocks from it either way. */
+    static int domainHalf(net.minecraft.server.MinecraftServer server) {
+        var b = server.overworld().getWorldBorder();
+        double m = Math.max(Math.max(Math.abs(b.getMinX()), Math.abs(b.getMaxX())), Math.max(Math.abs(b.getMinZ()), Math.abs(b.getMaxZ())));
+        int h = (int) Math.ceil(Math.min(16384, m) / 4) * 4;
+        return Math.max(64, h);
+    }
+
+    static boolean startCompute(net.minecraft.server.MinecraftServer server) {
+        if (compute != null && compute.phase != Compute.Phase.DONE && compute.phase != Compute.Phase.FAILED) return false;
+        Set<String> ignore = new HashSet<>();
+        try {
+            Path ig = dir.resolve("ignore-players.txt");
+            if (Files.exists(ig)) for (String l : Files.readAllLines(ig)) if (!l.isBlank()) ignore.add(l.trim());
+        } catch (IOException ex) {
+            LOG.warn("Watershed: ignore-players.txt", ex);
+        }
+        compute = new Compute(server, server.overworld(), dir, domainHalf(server), ignore, RADIUS);
+        Thread t = new Thread(compute, "Watershed-compute");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+        LOG.info("Watershed: computing the network for the domain +-{} on a background thread", compute.half);
+        return true;
+    }
+
+    /** The background compute finished (main thread). */
+    static void computed(Path p) {
+        try {
+            network = Network.load(p);
+            loadExtraExclusions();
+            LOG.info("Watershed: computed network: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakeKeys.length,
+                network.exclusions.size());
+        } catch (IOException | RuntimeException ex) {
+            LOG.error("Watershed: could not load the computed {}", p, ex);
+        }
+    }
+
+    /** Circles added as players log out after the network was made (world/watershed/exclusions.txt: x z r). */
+    static void loadExtraExclusions() {
+        Path p = dir.resolve("exclusions.txt");
+        if (network == null || !Files.exists(p)) return;
+        try {
+            for (String l : Files.readAllLines(p)) {
+                String[] s = l.trim().split("\\s+");
+                if (s.length >= 3) network.exclusions.add(new Network.Circle(Float.parseFloat(s[0]), Float.parseFloat(s[1]), Float.parseFloat(s[2])));
+            }
+        } catch (IOException | RuntimeException ex) {
+            LOG.warn("Watershed: exclusions.txt", ex);
+        }
+    }
+
+    /** A player logging out in the overworld adds an exclusion circle there (Baughn: log off in your base). */
+    static void loggedOut(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent e) {
+        if (network == null || dir == null || !(e.getEntity().level() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
+        try {
+            Path ig = dir.resolve("ignore-players.txt");
+            if (Files.exists(ig) && Files.readAllLines(ig).stream().anyMatch(l -> l.trim().equals(e.getEntity().getStringUUID()))) return;
+            double x = e.getEntity().getX(), z = e.getEntity().getZ();
+            if (network.excluded(x, z) && network.exclusions.stream().anyMatch(c -> Math.hypot(c.x() - x, c.z() - z) < RADIUS / 4)) return;
+            network.exclusions.add(new Network.Circle((float) x, (float) z, (float) RADIUS));
+            Files.writeString(dir.resolve("exclusions.txt"), (float) x + " " + (float) z + " " + (float) RADIUS + "\n",
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        } catch (IOException ex) {
+            LOG.warn("Watershed: exclusions.txt", ex);
         }
     }
 
@@ -155,6 +232,20 @@ public final class Watershed {
                 sb.append("; nearest segment ").append(String.format("%.2f", near)).append(" w ").append(String.format("%.2f", w));
                 src.sendSuccess(() -> Component.literal(sb.toString()), false);
                 return 1;
+            }))
+            .then(Commands.literal("status").executes(c -> {
+                c.getSource().sendSuccess(() -> Component.literal(compute == null ? "No compute has run." : compute.status()), false);
+                return 1;
+            }))
+            .then(Commands.literal("compute").executes(c -> {
+                var src = c.getSource();
+                if (!painted.isEmpty()) {
+                    src.sendFailure(Component.literal(painted.size() + " chunks are already painted with the current network; not recomputing."));
+                    return 0;
+                }
+                boolean ok = startCompute(src.getServer());
+                src.sendSuccess(() -> Component.literal(ok ? "Computing the network in the background (/watershed status)." : "A compute is already running."), true);
+                return ok ? 1 : 0;
             }))
             .then(Commands.literal("info").executes(c -> {
                 var src = c.getSource();
