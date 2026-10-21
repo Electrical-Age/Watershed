@@ -134,7 +134,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             for (int i = 0; i < 16; i++) {
                 int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
                 int ox = px + d.getStepX(), oz = pz + d.getStepZ();
-                if (!at(m, px, pz) || !at(m, ox, oz)) continue;
+                if (!at(m, px, pz) || !at(m, ox, oz) || !downstream(pieces, d)) continue;   // (AdventurAgent: a fall where the bed rose read as water climbing)
                 float a0 = i / 16f, a1 = (i + 1) / 16f, e = 0.004f;
                 q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);
                 if (d.getAxis() == Direction.Axis.X) {
@@ -181,6 +181,16 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                     if (!at(m, px, pz + 1)) wall(q, qb, side, Direction.NORTH, x0, z1, x1, z1, floor);
                 }
         parts.add(new SimpleModelWrapper(qb.build(), true, particle));
+    }
+
+    /** Does a piece run out of the block towards side d (its direction, x1 to x2, is downstream)? */
+    static boolean downstream(float[] p, Direction d) {
+        if (p == null) return false;
+        for (int i = 0; i + 4 < p.length; i += 5) {
+            double dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], l = Math.hypot(dx, dz);
+            if (l > 1e-6 && (dx * d.getStepX() + dz * d.getStepZ()) / l > 0.2) return true;
+        }
+        return false;
     }
 
     static boolean at(boolean[] m, int px, int pz) {

@@ -220,8 +220,11 @@ public final class Watershed {
         return true;
     }
 
-    static boolean inStructure(ServerLevel level, BlockPos p) {
-        return level.structureManager().getStructureWithPieceAt(p, h -> true).isValid();
+    /** In a structure's box, at the ground's height band (a mineshaft's box deep below doesn't count)? */
+    static boolean inStructure(List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes, int x, int top, int z) {
+        for (var b : boxes)
+            if (x >= b.minX() && x <= b.maxX() && z >= b.minZ() && z <= b.maxZ() && b.maxY() >= top - 2 && b.minY() <= top + 4) return true;
+        return false;
     }
 
     /** The widest segment over (x, z) (a wide stream's segment, for a bed on a slope). */
@@ -252,6 +255,10 @@ public final class Watershed {
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         BlockState water = Blocks.WATER.defaultBlockState();
         List<Network.Segment> segs = network.segmentsIn(c.getPos().x(), c.getPos().z());
+        // structures' whole bounding boxes (AdventurAgent: a modded town's plaza lay between its pieces and got wet)
+        List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
+        for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true))
+            boxes.add(st.getBoundingBox().inflatedBy(3));
         int changed = 0;
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
@@ -259,7 +266,7 @@ public final class Watershed {
                 int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
                 // not into structures (AdventurAgent: a marsh flooded a desert village's plaza): no water where any
                 // structure has a piece at the ground or just above it
-                if (inStructure(level, new BlockPos(x, top + 1, z)) || inStructure(level, new BlockPos(x, top, z))) continue;
+                if (inStructure(boxes, x, top, z)) continue;
                 float lv = network.lakeLevel(x, z);
                 if (!Float.isNaN(lv)) {
                     int to = (int) Math.floor(lv);
