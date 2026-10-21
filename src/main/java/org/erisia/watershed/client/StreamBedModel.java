@@ -136,7 +136,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 } else {
                     if (top != null) box(q, qb, top, Direction.UP, x0, floor, za, x1, floor, zb, false);   // (the groove's floor)
                     // the water
-                    q.reset().setSprite(water, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFFFFFFF);
+                    q.reset().setSprite(water, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
                     q.setCubeFace(Direction.UP, x0, WATER, za, x1, WATER, zb);
                     q.bakeUvsFromPosition();
                     qb.addUnculledFace(q.toBakedQuad());
@@ -177,6 +177,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         q.bakeUvsFromPosition();
         q.setTintIndex(-1);   // (a grass block's side has no tint; its top's tint would turn the dirt green)
         q.setAmbientOcclusion(false);   // (AdventurAgent: AO made the 2-pixel walls near black)
+        q.setShadeOverride(Direction.UP);   // (and the faces turned from the light stayed a dark sawtooth: shade them as tops)
         qb.addUnculledFace(q.toBakedQuad());
     }
 
