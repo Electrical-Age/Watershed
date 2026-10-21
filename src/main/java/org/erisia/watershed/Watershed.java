@@ -152,6 +152,29 @@ public final class Watershed {
         return s.isAir() || s.canBeReplaced() || s.is(net.minecraft.tags.BlockTags.FLOWERS) || s.is(net.minecraft.tags.BlockTags.REPLACEABLE);
     }
 
+    /**
+     * The real ground under (x, z), from the heightmap's top block down: floating blocks (rift debris, AdventurAgent saw
+     * a stream run over riftstone at y 207 and pour 140 blocks; or an overhang) are skipped where 3+ blocks of air or
+     * fluid lie under them within 48 blocks; at most 4 such hops.
+     */
+    static int ground(ServerLevel level, int x, int z, int top) {
+        int y = top;
+        int min = level.getMinY();
+        for (int hop = 0; hop < 4; hop++) {
+            int gap = 0, yy = y - 1;
+            boolean found = false;
+            for (; yy > Math.max(min, y - 48); yy--) {
+                BlockState s = level.getBlockState(new BlockPos(x, yy, z));
+                if (s.isAir() || !s.getFluidState().isEmpty() && s.getFluidState().isSource() == false) gap++;
+                else if (gap >= 3) { found = true; break; }
+                else break;
+            }
+            if (!found) return y;
+            y = yy;
+        }
+        return y;
+    }
+
     /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
     static void paint(ServerLevel level, LevelChunk c) {
         painted.add(c.getPos().pack());
@@ -162,7 +185,7 @@ public final class Watershed {
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
                 if (network.excluded(x + 0.5, z + 0.5)) continue;
-                int top = c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15);   // the top block's y
+                int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
                 float lv = network.lakeLevel(x, z);
                 if (!Float.isNaN(lv)) {
                     int to = (int) Math.floor(lv);
