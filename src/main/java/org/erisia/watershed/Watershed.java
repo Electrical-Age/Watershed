@@ -132,6 +132,30 @@ public final class Watershed {
                 src.sendSuccess(() -> Component.literal("Painted " + fn + " chunks."), true);
                 return n;
             })))
+            .then(Commands.literal("why").executes(c -> {   // (what the painter sees at the caller's column)
+                var src = c.getSource();
+                if (network == null) return 0;
+                ServerLevel level = src.getServer().overworld();
+                BlockPos at = BlockPos.containing(src.getPosition());
+                int x = at.getX(), z = at.getZ();
+                LevelChunk ch = level.getChunkAt(at);
+                int hm = ch.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15), top = ground(level, x, z, hm);
+                BlockState g = level.getBlockState(new BlockPos(x, top, z));
+                StringBuilder sb = new StringBuilder("(" + x + "," + z + ") hm " + hm + " ground " + top + " " + g + " full "
+                    + g.isCollisionShapeFullBlock(level, new BlockPos(x, top, z)) + "; excluded " + network.excluded(x + 0.5, z + 0.5)
+                    + "; lake " + network.lakeLevel(x, z) + "; marsh " + network.marsh(x, z) + "; painted " + painted.contains(ch.getPos().pack()));
+                for (var st : level.structureManager().startsForStructure(ch.getPos().x(), ch.getPos().z(), s0 -> true)) {
+                    sb.append("; structure ").append(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.STRUCTURE)
+                        .getKey(st.getStructure())).append(" ").append(st.getPieces().size()).append(" pieces ").append(st.getBoundingBox())
+                        .append(inStructure(keepDry(st), x, top, z) ? " (keeps it dry)" : "");
+                }
+                double near = 1e9, w = 0;
+                for (Network.Segment s : network.segmentsIn(ch.getPos().x(), ch.getPos().z()))
+                    if (s.distance(x + 0.5, z + 0.5) < near) { near = s.distance(x + 0.5, z + 0.5); w = s.width(); }
+                sb.append("; nearest segment ").append(String.format("%.2f", near)).append(" w ").append(String.format("%.2f", w));
+                src.sendSuccess(() -> Component.literal(sb.toString()), false);
+                return 1;
+            }))
             .then(Commands.literal("info").executes(c -> {
                 var src = c.getSource();
                 src.sendSuccess(() -> Component.literal(network == null ? "No network." : "Network: " + network.segmentCount + " segments, "
@@ -224,6 +248,18 @@ public final class Watershed {
         return true;
     }
 
+    /**
+     * The boxes a structure keeps dry: its pieces' boxes grown by 4; a town's (8+ pieces) whole box too, grown by 3
+     * (AdventurAgent: a modded town's plaza lay between its pieces and got wet; but a small ruin's whole box, 56 x 61,
+     * cut a brook off dead on open grass).
+     */
+    static List<net.minecraft.world.level.levelgen.structure.BoundingBox> keepDry(net.minecraft.world.level.levelgen.structure.StructureStart st) {
+        List<net.minecraft.world.level.levelgen.structure.BoundingBox> out = new java.util.ArrayList<>();
+        for (var pc : st.getPieces()) out.add(pc.getBoundingBox().inflatedBy(4));
+        if (st.getPieces().size() >= 8) out.add(st.getBoundingBox().inflatedBy(3));
+        return out;
+    }
+
     /** In a structure's box, at the ground's height band (a mineshaft's box deep below doesn't count)? */
     static boolean inStructure(List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes, int x, int top, int z) {
         for (var b : boxes)
@@ -261,8 +297,7 @@ public final class Watershed {
         List<Network.Segment> segs = network.segmentsIn(c.getPos().x(), c.getPos().z());
         // structures' whole bounding boxes (AdventurAgent: a modded town's plaza lay between its pieces and got wet)
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
-        for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true))
-            boxes.add(st.getBoundingBox().inflatedBy(3));
+        for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
         int changed = 0;
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
@@ -272,7 +307,7 @@ public final class Watershed {
                 // structure has a piece at the ground or just above it
                 if (inStructure(boxes, x, top, z)) continue;
                 float lv = network.lakeLevel(x, z);
-                if (!Float.isNaN(lv)) {
+                if (!Float.isNaN(lv) && (int) Math.floor(lv) > top) {   // (a dry shore column: the inflowing brook's bed goes on)
                     int to = (int) Math.floor(lv);
                     for (int y = top + 1; y <= to; y++) {
                         BlockPos p = new BlockPos(x, y, z);
@@ -283,16 +318,17 @@ public final class Watershed {
                     }
                     continue;
                 }
-                if (network.marsh(x, z)) {
-                    changed += Wetland.paint(level, x, top, z);
-                    continue;
-                }
                 double best = 0;
                 java.util.List<Float> pieces = new java.util.ArrayList<>();
                 for (Network.Segment s : segs) {
                     if (s.width() >= WIDE) {
                         if (s.distance(x + 0.5, z + 0.5) <= Math.max(0.5, s.width() / 2)) best = Math.max(best, s.width());
                     } else clip(s, x, z, pieces);
+                }
+                // wetland round the brooks, not over them (AdventurAgent: a groove stopped short where it entered a marsh)
+                if (best <= 0 && pieces.isEmpty() && network.marsh(x, z)) {
+                    changed += Wetland.paint(level, x, top, z);
+                    continue;
                 }
                 if (best <= 0 && !pieces.isEmpty()) {
                     streamBed(level, x, top, z, pieces);
