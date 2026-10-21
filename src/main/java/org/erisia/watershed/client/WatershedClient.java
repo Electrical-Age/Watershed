@@ -13,6 +13,11 @@ import org.erisia.watershed.Watershed;
 public final class WatershedClient {
     public WatershedClient(IEventBus modBus) {
         ClientWeather.init();
+        modBus.addListener(net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent.class, e -> {
+            e.registerSpriteSet(Registry.GUST_LEAF.get(), s -> new GustParticle.Provider(s, 0.09f, 0.012f, 60));
+            e.registerSpriteSet(Registry.GUST_DUST.get(), s -> new GustParticle.Provider(s, 0.05f, 0.004f, 50));
+            e.registerSpriteSet(Registry.GUST_SNOW.get(), s -> new GustParticle.Provider(s, 0.06f, 0.008f, 70));
+        });
         modBus.addListener(RegisterBlockStateModels.class, e -> e.registerModel(StreamBedModel.ID, StreamBedModel.Unbaked.CODEC));
         // tint 0: the ground's own (a grass top's green: the only tinted ground block it replaces); tint 1: the biome's water
         modBus.addListener(RegisterColorHandlersEvent.BlockTintSources.class, e -> e.register(java.util.List.of(

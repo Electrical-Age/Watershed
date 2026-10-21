@@ -22,7 +22,10 @@ public final class ClientWeather {
 
     static void init() {
         WeatherHooks.feedSink = ClientWeather::receive;
-        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ClientTickEvent.Post.class, e -> tick());
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ClientTickEvent.Post.class, e -> {
+            tick();
+            WindFx.tick();
+        });
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent.class, CellRenderer::submit);
         WeatherHooks.client = new WeatherHooks.Client() {
             @Override

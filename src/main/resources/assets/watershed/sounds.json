@@ -1,0 +1,11 @@
+{
+  "wind": {
+    "sounds": [
+      {
+        "name": "watershed:wind",
+        "stream": true
+      }
+    ],
+    "subtitle": "watershed.subtitle.wind"
+  }
+}

@@ -21,8 +21,24 @@ public final class Registry {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StreamBedEntity>> STREAM_BED_ENTITY =
         BLOCK_ENTITIES.register("stream_bed", () -> new BlockEntityType<>(StreamBedEntity::new, STREAM_BED.get()));
 
+    static final DeferredRegister<net.minecraft.core.particles.ParticleType<?>> PARTICLES = DeferredRegister.create(Registries.PARTICLE_TYPE, Watershed.MODID);
+    static final DeferredRegister<net.minecraft.sounds.SoundEvent> SOUNDS = DeferredRegister.create(Registries.SOUND_EVENT, Watershed.MODID);
+
+    /** Wind-blown bits (client effects): leaves, dust, snow. */
+    public static final DeferredHolder<net.minecraft.core.particles.ParticleType<?>, net.minecraft.core.particles.SimpleParticleType> GUST_LEAF =
+        PARTICLES.register("gust_leaf", () -> new net.minecraft.core.particles.SimpleParticleType(false));
+    public static final DeferredHolder<net.minecraft.core.particles.ParticleType<?>, net.minecraft.core.particles.SimpleParticleType> GUST_DUST =
+        PARTICLES.register("gust_dust", () -> new net.minecraft.core.particles.SimpleParticleType(false));
+    public static final DeferredHolder<net.minecraft.core.particles.ParticleType<?>, net.minecraft.core.particles.SimpleParticleType> GUST_SNOW =
+        PARTICLES.register("gust_snow", () -> new net.minecraft.core.particles.SimpleParticleType(false));
+    /** The wind's sound, looped; its volume follows the wind (client). */
+    public static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> WIND = SOUNDS.register("wind",
+        () -> net.minecraft.sounds.SoundEvent.createVariableRangeEvent(net.minecraft.resources.Identifier.fromNamespaceAndPath(Watershed.MODID, "wind")));
+
     static void register(IEventBus modBus) {
         BLOCKS.register(modBus);
         BLOCK_ENTITIES.register(modBus);
+        PARTICLES.register(modBus);
+        SOUNDS.register(modBus);
     }
 }
