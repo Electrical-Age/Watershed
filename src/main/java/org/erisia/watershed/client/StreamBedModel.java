@@ -33,7 +33,7 @@ import java.util.List;
 public final class StreamBedModel implements DynamicBlockStateModel {
     public static final Identifier ID = Identifier.fromNamespaceAndPath("watershed", "stream_bed");
     static final int DEPTH = 2;   // pixels
-    static final float WATER = 14.6f / 16;
+    static final float WATER = 15.2f / 16;   // (high in the groove: low ones read as cracks)
 
     public record Unbaked() implements CustomUnbakedBlockStateModel {
         public static final MapCodec<Unbaked> CODEC = MapCodec.unit(new Unbaked());
@@ -72,7 +72,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
     static boolean[] mask(float[] p) {
         boolean[] m = new boolean[18 * 18];
         for (int i = 0; i + 4 < p.length; i += 5) {
-            double x1 = p[i], z1 = p[i + 1], x2 = p[i + 2], z2 = p[i + 3], r = Math.max(1.0 / 16, p[i + 4] / 2);
+            double x1 = p[i], z1 = p[i + 1], x2 = p[i + 2], z2 = p[i + 3], r = Math.max(1.5 / 16, p[i + 4] / 2);   // (at least 3 px: thinner read as a black crack, AdventurAgent)
             for (int px = -1; px <= 16; px++)
                 for (int pz = -1; pz <= 16; pz++) {
                     double x = (px + 0.5) / 16, z = (pz + 0.5) / 16;
