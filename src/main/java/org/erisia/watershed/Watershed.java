@@ -222,7 +222,7 @@ public final class Watershed {
         painted.add(c.getPos().pack());
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         BlockState water = Blocks.WATER.defaultBlockState();
-        List<Network.Segment> segs = network.segments.getOrDefault(Network.key(c.getPos().x(), c.getPos().z()), List.of());
+        List<Network.Segment> segs = network.segmentsIn(c.getPos().x(), c.getPos().z());
         int changed = 0;
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {

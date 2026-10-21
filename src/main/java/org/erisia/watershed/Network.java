@@ -17,7 +17,7 @@ import java.util.Map;
  * level, exclusion circles; indexed by chunk.
  */
 public final class Network {
-    public record Segment(float x1, float z1, float x2, float z2, float width, float q) {   // (~200k: tens of MB at most)
+    public record Segment(float x1, float z1, float x2, float z2, float width, float q) {   // (made on demand from the packed arrays)
         /** Distance from (x, z) to the segment. */
         double distance(double x, double z) {
             double dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz;
@@ -31,7 +31,11 @@ public final class Network {
     }
 
     public final int half, cell;
-    public final Map<Long, List<Segment>> segments = new HashMap<>();
+    /** Segments packed (6 floats each), and a chunk index into them: sorted chunk keys, offsets, segment numbers (a map of
+     *  lists of records cost ~100 MB at 700k segments). */
+    float[] seg = new float[0];
+    long[] chunkKeys = new long[0];
+    int[] chunkStart = new int[0], chunkSegs = new int[0];
     /** Lake cells: sorted cell keys (cx, cz packed) and their levels (arrays: a map of boxed values took ~100 MB). */
     long[] lakeKeys = new long[0];
     float[] lakeLevels = new float[0];
@@ -56,13 +60,35 @@ public final class Network {
         Network n = new Network(b.getInt(), b.getInt());
         int ns = b.getInt();
         n.segmentCount = ns;
-        for (int i = 0; i < ns; i++) {
-            Segment s = new Segment(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
-            double r = s.width() / 2 + 1;
-            int c0 = (int) Math.floor(Math.min(s.x1(), s.x2()) - r) >> 4, c1 = (int) Math.floor(Math.max(s.x1(), s.x2()) + r) >> 4;
-            int d0 = (int) Math.floor(Math.min(s.z1(), s.z2()) - r) >> 4, d1 = (int) Math.floor(Math.max(s.z1(), s.z2()) + r) >> 4;
-            for (int cx = c0; cx <= c1; cx++)
-                for (int cz = d0; cz <= d1; cz++) n.segments.computeIfAbsent(key(cx, cz), k -> new ArrayList<>(2)).add(s);
+        n.seg = new float[ns * 6];
+        b.asFloatBuffer().get(n.seg);
+        b.position(b.position() + ns * 24);
+        // (chunk, segment) pairs as longs (chunk key's bits can't fit with the index: two passes, count then fill)
+        it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap count = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass == 1) {
+                n.chunkKeys = count.keySet().toLongArray();
+                java.util.Arrays.sort(n.chunkKeys);
+                n.chunkStart = new int[n.chunkKeys.length + 1];
+                for (int i = 0; i < n.chunkKeys.length; i++) n.chunkStart[i + 1] = n.chunkStart[i] + count.get(n.chunkKeys[i]);
+                n.chunkSegs = new int[n.chunkStart[n.chunkKeys.length]];
+                count.clear();
+            }
+            for (int i = 0; i < ns; i++) {
+                float x1 = n.seg[6 * i], z1 = n.seg[6 * i + 1], x2 = n.seg[6 * i + 2], z2 = n.seg[6 * i + 3], w = n.seg[6 * i + 4];
+                double r = w / 2 + 1;
+                int c0 = (int) Math.floor(Math.min(x1, x2) - r) >> 4, c1 = (int) Math.floor(Math.max(x1, x2) + r) >> 4;
+                int d0 = (int) Math.floor(Math.min(z1, z2) - r) >> 4, d1 = (int) Math.floor(Math.max(z1, z2) + r) >> 4;
+                for (int cx = c0; cx <= c1; cx++)
+                    for (int cz = d0; cz <= d1; cz++) {
+                        long k = key(cx, cz);
+                        if (pass == 0) count.addTo(k, 1);
+                        else {
+                            int at = java.util.Arrays.binarySearch(n.chunkKeys, k);
+                            n.chunkSegs[n.chunkStart[at] + count.addTo(k, 1)] = i;
+                        }
+                    }
+            }
         }
         int nl = b.getInt();
         long[] keys = new long[nl];
@@ -83,6 +109,18 @@ public final class Network {
         int ne = b.getInt();
         for (int i = 0; i < ne; i++) n.exclusions.add(new Circle(b.getFloat(), b.getFloat(), b.getFloat()));
         return n;
+    }
+
+    /** The segments touching chunk (cx, cz). */
+    public List<Segment> segmentsIn(int cx, int cz) {
+        int at = java.util.Arrays.binarySearch(chunkKeys, key(cx, cz));
+        if (at < 0) return List.of();
+        List<Segment> out = new ArrayList<>(chunkStart[at + 1] - chunkStart[at]);
+        for (int j = chunkStart[at]; j < chunkStart[at + 1]; j++) {
+            int i = chunkSegs[j] * 6;
+            out.add(new Segment(seg[i], seg[i + 1], seg[i + 2], seg[i + 3], seg[i + 4], seg[i + 5]));
+        }
+        return out;
     }
 
     /** The lake level over block column (x, z), or NaN. */
