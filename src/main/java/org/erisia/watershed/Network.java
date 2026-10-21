@@ -38,6 +38,8 @@ public final class Network {
     int[] chunkStart = new int[0], chunkSegs = new int[0];
     /** Lake cells: sorted cell keys (cx, cz packed) and their levels (arrays: a map of boxed values took ~100 MB). */
     long[] lakeKeys = new long[0];
+    /** Wetland cells (small or shallow undrained basins), sorted keys. */
+    long[] marshKeys = new long[0];
     float[] lakeLevels = new float[0];
     public final List<Circle> exclusions = new ArrayList<>();
     public int segmentCount;
@@ -108,6 +110,12 @@ public final class Network {
         }
         int ne = b.getInt();
         for (int i = 0; i < ne; i++) n.exclusions.add(new Circle(b.getFloat(), b.getFloat(), b.getFloat()));
+        if (b.remaining() >= 4) {
+            int nm = b.getInt();
+            n.marshKeys = new long[nm];
+            for (int i = 0; i < nm; i++) n.marshKeys[i] = key(b.getInt(), b.getInt());
+            java.util.Arrays.sort(n.marshKeys);
+        }
         return n;
     }
 
@@ -128,6 +136,11 @@ public final class Network {
         int cx = Math.floorDiv(x + half, cell), cz = Math.floorDiv(z + half, cell);
         int i = java.util.Arrays.binarySearch(lakeKeys, key(cx, cz));
         return i < 0 ? Float.NaN : lakeLevels[i];
+    }
+
+    public boolean marsh(int x, int z) {
+        int cx = Math.floorDiv(x + half, cell), cz = Math.floorDiv(z + half, cell);
+        return java.util.Arrays.binarySearch(marshKeys, key(cx, cz)) >= 0;
     }
 
     public boolean excluded(double x, double z) {

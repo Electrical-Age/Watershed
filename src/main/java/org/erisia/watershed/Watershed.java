@@ -240,6 +240,10 @@ public final class Watershed {
                     }
                     continue;
                 }
+                if (network.marsh(x, z)) {
+                    changed += Wetland.paint(level, x, top, z);
+                    continue;
+                }
                 double best = 0;
                 java.util.List<Float> pieces = new java.util.ArrayList<>();
                 for (Network.Segment s : segs) {
