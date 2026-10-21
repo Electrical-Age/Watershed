@@ -1,0 +1,188 @@
+package org.erisia.watershed;
+
+import io.netty.buffer.ByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.erisia.watershed.core.Cells;
+import org.erisia.watershed.core.Climate;
+import org.erisia.watershed.core.RainCells;
+
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Rain cells and wind on the server (notes/hydro/STEP3-PLAN.md): the climate's wind and rain maps
+ * (world/watershed/climate.bin, from the compute), the cells (core.RainCells), test cells from /watershed weather
+ * spawn, and the feed: once a second each overworld player gets the cells within FEED blocks, the climate factor and
+ * the wind where they stand.
+ */
+public final class Weather {
+    static final double FEED = 1536;
+    static RainCells cells;
+    static int nc, half, step;
+    static float[] windU, windV, rain;
+    /** Test cells (/watershed weather spawn): kept apart from the pure cells (Argon), dropped when they end. */
+    static final List<RainCells.Cell> forced = new ArrayList<>();
+
+    private Weather() {
+    }
+
+    /** climate.bin: "WSC1", nc, half, block step of the grid, then u, v (m/s) and rain (mm/year) as floats. */
+    static void save(Path p, Climate c, int half) throws IOException {
+        try (DataOutputStream o = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(p), 1 << 16))) {
+            o.writeInt(0x57534331);
+            o.writeInt(c.nc);
+            o.writeInt(half);
+            o.writeInt(Cells.CELL * Climate.F);
+            for (double[] a : new double[][]{c.windU, c.windV, c.rain}) for (double v : a) o.writeFloat((float) (Double.isNaN(v) ? 0 : v));
+        }
+    }
+
+    static void load(Path dir, long seed) {
+        Path p = dir.resolve("climate.bin");
+        cells = null;
+        if (!Files.exists(p)) {
+            Watershed.LOG.info("Watershed: no climate.bin, so no rain cells (recompute the network to get one)");
+            return;
+        }
+        try (DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(p), 1 << 16))) {
+            if (in.readInt() != 0x57534331) throw new IOException("not WSC1");
+            nc = in.readInt();
+            half = in.readInt();
+            step = in.readInt();
+            windU = new float[nc * nc];
+            windV = new float[nc * nc];
+            rain = new float[nc * nc];
+            for (float[] a : new float[][]{windU, windV, rain}) for (int i = 0; i < a.length; i++) a[i] = in.readFloat();
+            cells = new RainCells(seed, new RainCells.Field() {
+                @Override
+                public double[] wind(double x, double z) {
+                    return new double[]{sample(windU, x, z), sample(windV, x, z)};
+                }
+
+                @Override
+                public double rain(double x, double z) {
+                    return sample(rain, x, z);
+                }
+            });
+            Watershed.LOG.info("Watershed: rain cells on ({}x{} climate grid)", nc, nc);
+        } catch (IOException | RuntimeException ex) {
+            Watershed.LOG.error("Watershed: could not load {}", p, ex);
+        }
+    }
+
+    /** A coarse field at block (x, z), bilinear, edges held. */
+    static double sample(float[] a, double x, double z) {
+        double fx = (x + half) / step - 0.5, fz = (z + half) / step - 0.5;
+        fx = Math.max(0, Math.min(nc - 1, fx));
+        fz = Math.max(0, Math.min(nc - 1, fz));
+        int x0 = (int) fx, z0 = (int) fz, x1 = Math.min(nc - 1, x0 + 1), z1 = Math.min(nc - 1, z0 + 1);
+        double u = fx - x0, v = fz - z0;
+        return (a[z0 * nc + x0] * (1 - u) + a[z0 * nc + x1] * u) * (1 - v) + (a[z1 * nc + x0] * (1 - u) + a[z1 * nc + x1] * u) * v;
+    }
+
+    /** The cells near (x, z) at time t, test cells included. */
+    static List<RainCells.Cell> near(long t, double x, double z, double range) {
+        List<RainCells.Cell> out = cells.active(t, x, z, range);
+        forced.removeIf(c -> t > c.birth() + c.life());
+        for (RainCells.Cell c : forced) {
+            double[] p = c.pos(t);
+            if (p != null && Math.hypot(p[0] - x, p[1] - z) <= range + c.radius()) out.add(c);
+        }
+        return out;
+    }
+
+    /** The rain level at (x, z) now (cells x climate factor). */
+    public static double levelAt(ServerLevel level, double x, double z) {
+        if (cells == null) return 0;
+        long t = level.getGameTime();
+        return cells.levelAt(near(t, x, z, 0), x, z, t);
+    }
+
+    /** A test cell over (x, z): born now, 5 minutes, drifting with the wind. */
+    static RainCells.Cell spawn(ServerLevel level, double x, double z, boolean thunder) {
+        long t = level.getGameTime();
+        int life = 6000, steps = life / RainCells.STEP + 2;
+        float[] path = new float[2 * steps];
+        double px = x, pz = z;
+        for (int k = 0; k < steps; k++) {
+            path[2 * k] = (float) px;
+            path[2 * k + 1] = (float) pz;
+            double u = sample(windU, px, pz) * RainCells.DRIFT / 20, v = sample(windV, px, pz) * RainCells.DRIFT / 20, m = Math.hypot(u, v);
+            if (m > RainCells.VMAX) {
+                u *= RainCells.VMAX / m;
+                v *= RainCells.VMAX / m;
+            }
+            px += u * RainCells.STEP;
+            pz += v * RainCells.STEP;
+        }
+        // (born a fifth of a life ago, so it's at full strength now)
+        RainCells.Cell c = new RainCells.Cell(-1 - forced.size(), t - life / 5, life, thunder ? 110 : 70, thunder ? 1.5f : 1f, thunder, path);
+        forced.add(c);
+        return c;
+    }
+
+    static void tick(MinecraftServer server) {
+        if (cells == null || server.getTickCount() % 20 != 0) return;
+        ServerLevel level = server.overworld();
+        long t = level.getGameTime();
+        for (ServerPlayer p : level.players()) {
+            List<RainCells.Cell> cs = near(t, p.getX(), p.getZ(), FEED);
+            float[] data = new float[cs.size() * Feed.PER];
+            int k = 0;
+            for (RainCells.Cell c : cs) {
+                double[] pos = c.pos(t), vel = c.velocity(t);
+                data[k++] = (float) pos[0];
+                data[k++] = (float) pos[1];
+                data[k++] = (float) vel[0];
+                data[k++] = (float) vel[1];
+                data[k++] = c.radius();
+                data[k++] = c.peak();
+                data[k++] = c.thunder() ? 1 : 0;
+                data[k++] = c.life();
+                data[k++] = t - c.birth();
+            }
+            double[] w = {sample(windU, p.getX(), p.getZ()), sample(windV, p.getX(), p.getZ())};
+            Feed f = new Feed(t, (float) cells.climate(p.getX(), p.getZ()), (float) w[0], (float) w[1], data);
+            if (p.connection != null && p.connection.hasChannel(f)) PacketDistributor.sendToPlayer(p, f);
+        }
+    }
+
+    /** What a client needs for local weather: cells (PER floats each: x, z, vx, vz per tick, radius, peak, thunder,
+     *  life, age), the climate factor and the wind (m/s) at the player, at game time t. */
+    public record Feed(long time, float climate, float windU, float windV, float[] cells) implements CustomPacketPayload {
+        public static final int PER = 9;
+        public static final Type<Feed> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Watershed.MODID, "weather"));
+        public static final StreamCodec<ByteBuf, Feed> CODEC = StreamCodec.of((buf, f) -> {
+            buf.writeLong(f.time);
+            buf.writeFloat(f.climate);
+            buf.writeFloat(f.windU);
+            buf.writeFloat(f.windV);
+            buf.writeInt(f.cells.length);
+            for (float v : f.cells) buf.writeFloat(v);
+        }, buf -> {
+            long t = buf.readLong();
+            float c = buf.readFloat(), u = buf.readFloat(), v = buf.readFloat();
+            int n = buf.readInt();
+            if (n < 0 || n > 9 * 4096) throw new IllegalArgumentException("weather feed too long: " + n);
+            float[] a = new float[n];
+            for (int i = 0; i < n; i++) a[i] = buf.readFloat();
+            return new Feed(t, c, u, v, a);
+        });
+
+        @Override
+        public Type<Feed> type() {
+            return TYPE;
+        }
+    }
+}

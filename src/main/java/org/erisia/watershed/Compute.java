@@ -148,6 +148,7 @@ final class Compute implements Runnable {
                 message = m;
                 Watershed.LOG.info("Watershed compute: {}", m);
             });
+            Weather.save(dir.resolve("climate.bin"), r.climate(), half);
             // rift debris and other floaters: block heights held to 8 above the cell's routing height
             float[] hc = r.prep().height;
             int n = cells.n;

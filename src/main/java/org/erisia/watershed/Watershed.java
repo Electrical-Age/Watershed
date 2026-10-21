@@ -57,6 +57,9 @@ public final class Watershed {
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, Watershed::tick);
+        NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> Weather.tick(e.getServer()));
+        modBus.addListener(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent.class, e ->
+            e.registrar("1").optional().playToClient(Weather.Feed.TYPE, Weather.Feed.CODEC, (p, ctx) -> WeatherHooks.feedSink.accept(p)));
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, Watershed::loggedOut);
     }
 
@@ -69,6 +72,7 @@ public final class Watershed {
                 LOG.info("Watershed: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakeKeys.length,
                     network.exclusions.size());
                 loadExtraExclusions();
+                Weather.load(dir, e.getServer().overworld().getSeed());
             } else {
                 LOG.info("Watershed: no network at {}", p);
                 // the world computes its own (step 2a), unless world/watershed/no-compute exists
@@ -89,6 +93,17 @@ public final class Watershed {
         double m = Math.max(Math.max(Math.abs(b.getMinX()), Math.abs(b.getMaxX())), Math.max(Math.abs(b.getMinZ()), Math.abs(b.getMaxZ())));
         int h = (int) Math.ceil(Math.min(16384, m) / 4) * 4;
         return Math.max(64, h);
+    }
+
+    static int spawnCell(net.minecraft.commands.CommandSourceStack src, boolean thunder) {
+        if (Weather.cells == null) {
+            src.sendFailure(Component.literal("No rain cells (no climate.bin)."));
+            return 0;
+        }
+        var pos = src.getPosition();
+        Weather.spawn(src.getServer().overworld(), pos.x, pos.z, thunder);
+        src.sendSuccess(() -> Component.literal("A test " + (thunder ? "thunder cell" : "shower") + " over you for 5 minutes."), true);
+        return 1;
     }
 
     static boolean startCompute(net.minecraft.server.MinecraftServer server) {
@@ -114,6 +129,7 @@ public final class Watershed {
         try {
             network = Network.load(p);
             loadExtraExclusions();
+            Weather.load(dir, compute != null ? compute.level.getSeed() : 0);
             LOG.info("Watershed: computed network: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakeKeys.length,
                 network.exclusions.size());
         } catch (IOException | RuntimeException ex) {
@@ -233,6 +249,29 @@ public final class Watershed {
                 src.sendSuccess(() -> Component.literal(sb.toString()), false);
                 return 1;
             }))
+            .then(Commands.literal("weather").executes(c -> {
+                var src = c.getSource();
+                if (Weather.cells == null) {
+                    src.sendFailure(Component.literal("No rain cells (no climate.bin)."));
+                    return 0;
+                }
+                ServerLevel level = src.getServer().overworld();
+                var pos = src.getPosition();
+                long t = level.getGameTime();
+                var cs = Weather.near(t, pos.x, pos.z, 1536);
+                StringBuilder sb = new StringBuilder(String.format("Rain level here %.2f (climate x%.2f); wind %.1f, %.1f m/s; %d cells within 1.5 km:",
+                    Weather.levelAt(level, pos.x, pos.z), Weather.cells.climate(pos.x, pos.z), Weather.sample(Weather.windU, pos.x, pos.z),
+                    Weather.sample(Weather.windV, pos.x, pos.z), cs.size()));
+                for (var cell : cs) {
+                    double[] p = cell.pos(t), v = cell.velocity(t);
+                    sb.append(String.format("%n %s r %.0f at %.0f %.0f (%.0f blocks), moving %.1f b/s, %.0f%% through its life, peak %.2f",
+                        cell.thunder() ? "THUNDER" : "shower", cell.radius(), p[0], p[1], Math.hypot(p[0] - pos.x, p[1] - pos.z),
+                        Math.hypot(v[0], v[1]) * 20, 100.0 * (t - cell.birth()) / cell.life(), cell.peak()));
+                }
+                src.sendSuccess(() -> Component.literal(sb.toString()), false);
+                return 1;
+            }).then(Commands.literal("spawn").executes(c -> spawnCell(c.getSource(), false))
+                .then(Commands.literal("thunder").executes(c -> spawnCell(c.getSource(), true)))))
             .then(Commands.literal("status").executes(c -> {
                 c.getSource().sendSuccess(() -> Component.literal(compute == null ? "No compute has run." : compute.status()), false);
                 return 1;

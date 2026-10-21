@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "package": "org.erisia.watershed.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "LevelMixin"
+  ],
+  "client": [
+    "client.ClientLevelMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
