@@ -72,8 +72,10 @@ public final class CellRenderer {
         e.getSubmitNodeCollector().submitCustomGeometry(e.getPoseStack(), RenderTypes.debugQuads(), (pose, buf) -> {
             for (Shower s : list) {
                 double strength = Math.min(1, s.strength());
-                shaft(buf, pose, cam, s, strength * Math.min(1, climate * 1.2), base, wu / wm, wv / wm, Math.min(0.27, wm * 0.03), time, skyR, skyG, skyB);
-                cloud(buf, pose, cam, s, strength, base, skyR, skyG, skyB);
+                // each its own base height (AdventurAgent: all in one band, they lined up on the horizon like beads)
+                double b = base - 34 * hash(s.id(), 911);
+                shaft(buf, pose, cam, s, strength * Math.min(1, climate * 1.2), b, wu / wm, wv / wm, Math.min(0.27, wm * 0.03), time, skyR, skyG, skyB);
+                cloud(buf, pose, cam, s, strength, b, skyR, skyG, skyB);
             }
         });
     }
@@ -102,22 +104,22 @@ public final class CellRenderer {
             // top half: full; bottom: fading a little towards the ground
             double my = base - h * 0.55, mx = tx + (gx - tx) * 0.55, mz = tz + (gz - tz) * 0.55;
             quad(buf, pose, cam,
-                tx + rx * w * u0, base, tz + rz * w * u0, 0,
-                tx + rx * w * u1, base, tz + rz * w * u1, 0,
+                tx + rx * w * u0, base, tz + rz * w * u0, (int) (at0 * 0.5),
+                tx + rx * w * u1, base, tz + rz * w * u1, (int) (at1 * 0.5),
                 mx + rx * w * u1, my, mz + rz * w * u1, at1,
                 mx + rx * w * u0, my, mz + rz * w * u0, at0, col);
             quad(buf, pose, cam,
                 mx + rx * w * u0, my, mz + rz * w * u0, at0,
                 mx + rx * w * u1, my, mz + rz * w * u1, at1,
-                gx + rx * w * 0.9 * u1, s.ground(), gz + rz * w * 0.9 * u1, (int) (at1 * 0.45),
-                gx + rx * w * 0.9 * u0, s.ground(), gz + rz * w * 0.9 * u0, (int) (at0 * 0.45), col);
+                gx + rx * w * 0.9 * u1, s.ground(), gz + rz * w * 0.9 * u1, (int) (at1 * 0.8),
+                gx + rx * w * 0.9 * u0, s.ground(), gz + rz * w * 0.9 * u0, (int) (at0 * 0.8), col);
         }
     }
 
     /** The cloud: soft puffs heaped over the cell, darker below. */
     static void cloud(VertexConsumer buf, PoseStack.Pose pose, Vec3 cam, Shower s, double strength, double base, double sr, double sg, double sb) {
         int n = 9 + (int) (s.r() / 18);
-        double top = s.thunder() ? 46 : 26;
+        double top = (14 + s.r() * 0.22) * (s.thunder() ? 1.7 : 1);   // (bigger showers tower higher)
         // puffs from far to near (a rough sort within the cell)
         double[][] puffs = new double[n][];
         for (int k = 0; k < n; k++) {
