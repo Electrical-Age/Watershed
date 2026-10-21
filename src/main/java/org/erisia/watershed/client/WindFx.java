@@ -44,6 +44,8 @@ public final class WindFx {
         BlockPos cp = BlockPos.containing(cam);
         int skyLight = mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, cp);
         double outdoors = Math.max(0, (skyLight - 6) / 9.0);
+        // stopped time (Stasis): no wind there (AdventurAgent saw bits blowing about in stopped land)
+        if (!org.erisia.watershed.StasisCompat.running(mc.level, cp)) outdoors = 0;
         // the sound
         double vol = Math.max(0, Math.min(1, (speed - 3.5) / 10)) * outdoors;
         if (vol > 0.02 && (sound == null || sound.isStopped())) {
@@ -64,6 +66,7 @@ public final class WindFx {
             double x = cam.x + rad * Math.cos(ang) - ux * 8, z = cam.z + rad * Math.sin(ang) - uz * 8;
             int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
             if (!mc.level.hasChunk(bx >> 4, bz >> 4)) continue;
+            if (!org.erisia.watershed.StasisCompat.running(mc.level, new BlockPos(bx, (int) cam.y, bz))) continue;
             int top = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz), canopy = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, bx, bz);
             BlockPos at = new BlockPos(bx, top, bz);
             var biome = mc.level.getBiome(at).value();

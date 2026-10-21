@@ -48,6 +48,10 @@ public final class GustParticle extends SingleQuadParticle {
             this.remove();
             return;
         }
+        if (!org.erisia.watershed.StasisCompat.running(this.level, net.minecraft.core.BlockPos.containing(this.x, this.y, this.z))) {
+            this.remove();   // (blown into stopped land: gone, not hanging there)
+            return;
+        }
         double[] w = WindFx.windAt(this.x, this.z);
         this.xd += (w[0] - this.xd) * 0.12;
         this.zd += (w[1] - this.zd) * 0.12;
