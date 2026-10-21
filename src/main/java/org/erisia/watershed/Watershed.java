@@ -259,9 +259,13 @@ public final class Watershed {
                 var pos = src.getPosition();
                 long t = level.getGameTime();
                 var cs = Weather.near(t, pos.x, pos.z, 1536);
-                StringBuilder sb = new StringBuilder(String.format("Rain level here %.2f (climate x%.2f); wind %.1f, %.1f m/s; %d cells within 1.5 km:",
-                    Weather.levelAt(level, pos.x, pos.z), Weather.cells.climate(pos.x, pos.z), Weather.sample(Weather.windU, pos.x, pos.z),
-                    Weather.sample(Weather.windV, pos.x, pos.z), cs.size()));
+                BlockPos top = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, BlockPos.containing(pos));
+                StringBuilder sb = new StringBuilder(String.format("Rain level here %.2f (climate x%.2f); server: raining on the ground here %s, thunder %s; "
+                        + "vanilla weather cycle %s; wind %.1f, %.1f m/s; %d cells within 1.5 km:",
+                    Weather.levelAt(level, pos.x, pos.z), Weather.cells.climate(pos.x, pos.z), level.isRainingAt(top),
+                    Weather.thunderAt(level, top.getX() >> 4, top.getZ() >> 4),
+                    level.getGameRules().get(net.minecraft.world.level.gamerules.GameRules.ADVANCE_WEATHER) ? "on" : "off",
+                    Weather.sample(Weather.windU, pos.x, pos.z), Weather.sample(Weather.windV, pos.x, pos.z), cs.size()));
                 for (var cell : cs) {
                     double[] p = cell.pos(t), v = cell.velocity(t);
                     sb.append(String.format("%n %s r %.0f at %.0f %.0f (%.0f blocks), moving %.1f b/s, %.0f%% through its life, peak %.2f",

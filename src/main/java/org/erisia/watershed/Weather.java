@@ -31,6 +31,14 @@ public final class Weather {
     static RainCells cells;
     static int nc, half, step;
     static float[] windU, windV, rain, ground;
+    /** Rain level per loaded chunk near players (centre of the chunk, cells x climate), rebuilt once a second: what the
+     *  server's rain checks read (one lookup, Argon: isRainingAt runs per entity per tick). */
+    static it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap chunkRain = new it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap();
+    static it.unimi.dsi.fastutil.longs.LongOpenHashSet chunkThunder = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    static final double WET = 0.06;
+    /** How far round each player the server's rain is worked out (blocks). */
+    static final double SERVER_REACH = 320;
+
     /** Test cells (/watershed weather spawn): kept apart from the pure cells (Argon), dropped when they end. */
     static final List<RainCells.Cell> forced = new ArrayList<>();
 
@@ -147,10 +155,66 @@ public final class Weather {
         return c;
     }
 
+    /** Is a shower over pos (server, overworld)? null: no rain cells here, vanilla's weather decides. */
+    public static Boolean rainingAt(ServerLevel level, net.minecraft.core.BlockPos pos) {
+        if (cells == null || level.dimension() != net.minecraft.world.level.Level.OVERWORLD) return null;
+        return chunkRain.get(net.minecraft.world.level.ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4)) >= WET;
+    }
+
+    /** Is a thunder cell over chunk (cx, cz)? null: vanilla decides. */
+    public static Boolean thunderAt(ServerLevel level, int cx, int cz) {
+        if (cells == null || level.dimension() != net.minecraft.world.level.Level.OVERWORLD) return null;
+        return chunkThunder.contains(net.minecraft.world.level.ChunkPos.pack(cx, cz));
+    }
+
+    /** Vanilla's weather cycle off, and clear (Baughn: off; the cells are the weather). */
+    static void vanillaOff(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        if (level.getGameRules().get(net.minecraft.world.level.gamerules.GameRules.ADVANCE_WEATHER))
+            level.getGameRules().set(net.minecraft.world.level.gamerules.GameRules.ADVANCE_WEATHER, false, server);
+        if (level.isRaining() || level.isThundering()) level.resetWeatherCycle();
+    }
+
+    static void rebuild(ServerLevel level, long t) {
+        var rain = new it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap();
+        var thunder = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        for (ServerPlayer p : level.players()) {
+            List<RainCells.Cell> cs = near(t, p.getX(), p.getZ(), SERVER_REACH);
+            for (RainCells.Cell c : cs) {
+                double[] pos = c.pos(t);
+                int r = (int) Math.ceil(c.radius() / 16) + 1;
+                int ccx = (int) Math.floor(pos[0]) >> 4, ccz = (int) Math.floor(pos[1]) >> 4;
+                for (int dx = -r; dx <= r; dx++)
+                    for (int dz = -r; dz <= r; dz++) {
+                        int cx = ccx + dx, cz = ccz + dz;
+                        long k = net.minecraft.world.level.ChunkPos.pack(cx, cz);
+                        if (rain.containsKey(k)) continue;
+                        double x = cx * 16 + 8, z = cz * 16 + 8;
+                        if (Math.hypot(x - p.getX(), z - p.getZ()) > SERVER_REACH + 16) continue;
+                        double lv = cells.levelAt(cs, x, z, t);
+                        if (lv > 0) rain.put(k, (float) lv);
+                        // thunder where a thunder cell is strong overhead
+                        for (RainCells.Cell q : cs) {
+                            if (!q.thunder()) continue;
+                            double[] qp = q.pos(t);
+                            if (qp != null && Math.hypot(qp[0] - x, qp[1] - z) < q.radius() * 0.8 && q.envelope(t) > 0.3) {
+                                thunder.add(k);
+                                break;
+                            }
+                        }
+                    }
+            }
+        }
+        chunkRain = rain;
+        chunkThunder = thunder;
+    }
+
     static void tick(MinecraftServer server) {
         if (cells == null || server.getTickCount() % 20 != 0) return;
         ServerLevel level = server.overworld();
         long t = level.getGameTime();
+        if (server.getTickCount() % 200 == 0) vanillaOff(server);
+        rebuild(level, t);
         for (ServerPlayer p : level.players()) {
             List<RainCells.Cell> cs = near(t, p.getX(), p.getZ(), FEED);
             float[] data = new float[cs.size() * Feed.PER];

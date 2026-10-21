@@ -26,7 +26,8 @@ public final class RainCells {
     public static final int TILE = 2048, SLOT = 12000, STEP = 600;
     public static final int LIFE_MIN = 9600, LIFE_MAX = 30000;
     public static final double R_MIN = 40, R_MAX = 160, THUNDER_R = 1.4;
-    public static final double DRIFT = 0.5, VMAX = 4.0 / 20;   // blocks per tick (4 blocks a second)
+    /** Drift: a sixth of the wind (Baughn: a third of the first half-speed), at most 4/3 blocks a second. */
+    public static final double DRIFT = 0.5 / 3, VMAX = 4.0 / 3 / 20;
     public static final double REF_RAIN = 1000;   // mm/year: C = 1
     /** Cells per tile-slot (mean): ~8 % of the time under a cell's core at C = 1. */
     public static final double PER_SLOT = 6.5;
