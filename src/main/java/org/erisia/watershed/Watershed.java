@@ -80,6 +80,10 @@ public final class Watershed {
         if (!painted.contains(k)) queue.add(k);
     }
 
+    /** Streams this wide and wider are vanilla water; narrower ones stream beds, whose grooves can follow a curve within
+     *  a block (AdventurAgent: a 1-2 wide stream of water blocks stepped in 90-degree jogs). */
+    static final double WIDE = 2.5;
+
     static void tick(ServerTickEvent.Post e) {
         if (network == null) return;
         ServerLevel level = e.getServer().overworld();
@@ -286,7 +290,7 @@ public final class Watershed {
                 double best = 0;
                 java.util.List<Float> pieces = new java.util.ArrayList<>();
                 for (Network.Segment s : segs) {
-                    if (s.width() >= 0.8) {
+                    if (s.width() >= WIDE) {
                         if (s.distance(x + 0.5, z + 0.5) <= Math.max(0.5, s.width() / 2)) best = Math.max(best, s.width());
                     } else clip(s, x, z, pieces);
                 }
