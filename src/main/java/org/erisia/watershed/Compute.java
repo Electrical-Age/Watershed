@@ -339,10 +339,11 @@ final class Compute implements Runnable {
         for (int ci = 0; ci < net.chains.size(); ci++) {
             int[] ch = net.chains.get(ci);
             float[] w = net.widths.get(ci);
+            boolean spring = net.springs.get(ci);
             ex.submit(() -> {
                 try {
                     int[] pins = Tracer.pins(ch.length);
-                    for (int k = 0; k + 1 < pins.length; k++) out.add(Tracer.trace(ch, w, pins, k, n, half, H));
+                    for (int k = 0; k + 1 < pins.length; k++) out.add(Tracer.trace(ch, w, pins, k, n, half, H, spring));
                 } catch (Throwable t) {
                     Watershed.LOG.debug("Watershed: a chain failed to trace", t);
                 }

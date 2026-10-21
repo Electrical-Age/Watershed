@@ -139,6 +139,14 @@ public final class Tracer {
      * coordinates.
      */
     public static float[] trace(int[] chain, float[] w, int[] pins, int k, int n, int half, Heights H) {
+        return trace(chain, w, pins, k, n, half, H, false);
+    }
+
+    /** Over this many blocks from a spring the brook widens from a third of its width (AdventurAgent: a brook starting
+     *  at full width in the grass read as one that ended there). */
+    static final double SPRING = 8;
+
+    public static float[] trace(int[] chain, float[] w, int[] pins, int k, int n, int half, Heights H, boolean spring) {
         int a = pins[k], b = pins[k + 1], m = chain.length;
         double[] arcC = cellArc(chain, n, half);
         double L = arcC[m - 1];
@@ -231,16 +239,24 @@ public final class Tracer {
         }
         keep.add(np - 1);
         int[] kk = keep.toArray();
-        float[] out = new float[(kk.length - 1) * 6];
+        // a spring: a marker record (x, z, x, z, -1, 0) where the brook rises; the painter puts a small pool there
+        int o0 = spring && k == 0 ? 6 : 0;
+        float[] out = new float[(kk.length - 1) * 6 + o0];
+        if (o0 > 0) {
+            out[0] = out[2] = (float) fin[0][0];
+            out[1] = out[3] = (float) fin[0][1];
+            out[4] = -1;
+        }
         for (int q = 0; q + 1 < kk.length; q++) {
             int j = kk[q], j2 = kk[q + 1];
-            double wv = widthAt(w, arcC, (s[j] + s[j2]) / 2);
-            out[6 * q] = (float) fin[j][0];
-            out[6 * q + 1] = (float) fin[j][1];
-            out[6 * q + 2] = (float) fin[j2][0];
-            out[6 * q + 3] = (float) fin[j2][1];
-            out[6 * q + 4] = (float) wv;
-            out[6 * q + 5] = (float) Math.pow(wv / 2.5, 2);
+            double sm = (s[j] + s[j2]) / 2, wv = widthAt(w, arcC, sm);
+            if (spring && sm < SPRING) wv *= 0.33 + 0.67 * sm / SPRING;
+            out[o0 + 6 * q] = (float) fin[j][0];
+            out[o0 + 6 * q + 1] = (float) fin[j][1];
+            out[o0 + 6 * q + 2] = (float) fin[j2][0];
+            out[o0 + 6 * q + 3] = (float) fin[j2][1];
+            out[o0 + 6 * q + 4] = (float) wv;
+            out[o0 + 6 * q + 5] = (float) Math.pow(wv / 2.5, 2);
         }
         return out;
     }

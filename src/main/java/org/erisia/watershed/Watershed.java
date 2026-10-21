@@ -362,7 +362,7 @@ public final class Watershed {
     static Network.Segment widest(List<Network.Segment> segs, int x, int z) {
         Network.Segment best = null;
         for (Network.Segment s : segs)
-            if (s.distance(x + 0.5, z + 0.5) <= Math.max(0.5, s.width() / 2) && (best == null || s.width() > best.width())) best = s;
+            if (s.width() >= 0 && s.distance(x + 0.5, z + 0.5) <= Math.max(0.5, s.width() / 2) && (best == null || s.width() > best.width())) best = s;
         return best;
     }
 
@@ -411,7 +411,12 @@ public final class Watershed {
                 }
                 double best = 0;
                 java.util.List<Float> pieces = new java.util.ArrayList<>();
+                boolean spring = false;
                 for (Network.Segment s : segs) {
+                    if (s.width() < 0) {   // (a spring marker)
+                        spring |= (int) Math.floor(s.x1()) == x && (int) Math.floor(s.z1()) == z;
+                        continue;
+                    }
                     if (s.width() >= WIDE) {
                         if (s.distance(x + 0.5, z + 0.5) <= Math.max(0.5, s.width() / 2)) best = Math.max(best, s.width());
                     } else clip(s, x, z, pieces);
@@ -419,6 +424,15 @@ public final class Watershed {
                 // wetland round the brooks, not over them (AdventurAgent: a groove stopped short where it entered a marsh)
                 if (best <= 0 && pieces.isEmpty() && network.marsh(x, z)) {
                     changed += Wetland.paint(level, x, top, z);
+                    continue;
+                }
+                // where a brook rises: a one-block spring pool (AdventurAgent: a brook starting in the grass read as one
+                // that ended there)
+                if (spring && best <= 0 && contained(level, x, top, z) && Wetland.groundLike(level.getBlockState(new BlockPos(x, top, z)))) {
+                    level.setBlock(new BlockPos(x, top, z), water, 2 | 16);
+                    BlockPos above = new BlockPos(x, top + 1, z);
+                    if (!level.getBlockState(above).isAir() && clearable(level.getBlockState(above))) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);
+                    changed++;
                     continue;
                 }
                 if (best <= 0 && !pieces.isEmpty()) {

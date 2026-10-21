@@ -88,11 +88,12 @@ public final class Offline {
             for (int ci = 0; ci < r.net.chains.size(); ci++) {
                 int[] ch = r.net.chains.get(ci);
                 float[] w = r.net.widths.get(ci);
+                boolean spring = r.net.springs.get(ci);
                 ex.submit(() -> {
                     int[] pins = Tracer.pins(ch.length);
                     float[] prev = null;
                     for (int k = 0; k + 1 < pins.length; k++) {
-                        float[] sg = Tracer.trace(ch, w, pins, k, c.n, half, hs);
+                        float[] sg = Tracer.trace(ch, w, pins, k, c.n, half, hs, spring);
                         segs.add(sg);
                         pieces.incrementAndGet();
                         if (prev != null && prev.length >= 6 && sg.length >= 6) {   // (seam check at the pin)

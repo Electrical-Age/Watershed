@@ -17,6 +17,8 @@ public final class NetCells {
     public long[] marshKeys;
     public final List<int[]> chains = new ArrayList<>();
     public final List<float[]> widths = new ArrayList<>();
+    /** Per chain: does it start at a spring (no channel or lake upstream), so its first blocks taper in? */
+    public final List<Boolean> springs = new ArrayList<>();
 
     public static long key(int cx, int cz) {
         return ((long) cx << 32) | (cz & 0xFFFFFFFFL);
@@ -102,6 +104,7 @@ public final class NetCells {
             for (int k = 0; k < len; k++) w[k] = (float) (2.5 * Math.sqrt(r.q[chain[k]]));
             out.chains.add(chain);
             out.widths.add(w);
+            out.springs.add(up[hd] == 0 && lakeDonor[hd] < 0);
         }
         return out;
     }
