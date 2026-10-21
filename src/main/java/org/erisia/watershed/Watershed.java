@@ -1,0 +1,205 @@
+package org.erisia.watershed;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.logging.LogUtils;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import org.slf4j.Logger;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Watershed, prototype (notes/hydro/PLAN.md, Baughn's challenge 2026-10-21): paints the precomputed river network
+ * (world/watershed/network.bin from tools/hydro) into the overworld with vanilla water, to judge the layout in the
+ * lab: a bed one block deep along each channel at its width (2.5 sqrt(Q)), lakes filled to their spill level; nothing
+ * inside the exclusion circles. /watershed auto on|off paints chunks as they load (a few per tick); /watershed paint R
+ * paints the loaded chunks within R chunks of the caller. Painted chunks are remembered (world/watershed/painted.txt).
+ */
+@Mod(Watershed.MODID)
+public final class Watershed {
+    public static final String MODID = "watershed";
+    static final Logger LOG = LogUtils.getLogger();
+
+    static Network network;
+    static final Set<Long> painted = new HashSet<>();
+    static final ArrayDeque<Long> queue = new ArrayDeque<>();
+    static boolean auto;
+    static Path dir;
+
+    public Watershed(IEventBus modBus) {
+        NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, Watershed::started);
+        NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
+        NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
+        NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, Watershed::tick);
+    }
+
+    static void started(ServerStartedEvent e) {
+        dir = e.getServer().getWorldPath(LevelResource.ROOT).resolve("watershed");
+        Path p = dir.resolve("network.bin");
+        try {
+            if (Files.exists(p)) {
+                network = Network.load(p);
+                LOG.info("Watershed: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakes.size(),
+                    network.exclusions.size());
+            } else LOG.info("Watershed: no network at {}", p);
+            Path done = dir.resolve("painted.txt");
+            if (Files.exists(done)) for (String l : Files.readAllLines(done)) if (!l.isBlank()) painted.add(Long.parseLong(l.trim()));
+            Path a = dir.resolve("auto");
+            auto = Files.exists(a);
+        } catch (IOException | RuntimeException ex) {
+            LOG.error("Watershed: could not load {}", p, ex);
+        }
+    }
+
+    static void chunkLoaded(ChunkEvent.Load e) {
+        if (!auto || network == null || !(e.getLevel() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
+        long k = e.getChunk().getPos().pack();
+        if (!painted.contains(k)) queue.add(k);
+    }
+
+    static void tick(ServerTickEvent.Post e) {
+        if (network == null) return;
+        ServerLevel level = e.getServer().overworld();
+        // auto: the loaded chunks round each player, nearest first (ChunkEvent.Load alone missed them)
+        if (auto && queue.isEmpty() && e.getServer().getTickCount() % 10 == 0)
+            for (var p : level.players()) {
+                int pcx = p.getBlockX() >> 4, pcz = p.getBlockZ() >> 4;
+                for (int r = 0; r <= 10 && queue.size() < 16; r++)
+                    for (int dx = -r; dx <= r; dx++)
+                        for (int dz = -r; dz <= r; dz++) {
+                            if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                            long k = ChunkPos.pack(pcx + dx, pcz + dz);
+                            if (!painted.contains(k) && !queue.contains(k) && level.getChunkSource().getChunkNow(pcx + dx, pcz + dz) != null) queue.add(k);
+                        }
+            }
+        if (queue.isEmpty()) return;
+        for (int i = 0; i < 4 && !queue.isEmpty(); i++) {
+            long k = queue.poll();
+            LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
+            if (c != null) paint(level, c);
+        }
+    }
+
+    static void commands(RegisterCommandsEvent e) {
+        e.getDispatcher().register(Commands.literal("watershed").requires(s -> s.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+            .then(Commands.literal("auto").then(Commands.literal("on").executes(c -> setAuto(c.getSource(), true)))
+                .then(Commands.literal("off").executes(c -> setAuto(c.getSource(), false))))
+            .then(Commands.literal("paint").then(Commands.argument("radius", IntegerArgumentType.integer(0, 16)).executes(c -> {
+                var src = c.getSource();
+                if (network == null) {
+                    src.sendFailure(Component.literal("No network loaded (world/watershed/network.bin)."));
+                    return 0;
+                }
+                int r = IntegerArgumentType.getInteger(c, "radius"), n = 0;
+                ServerLevel level = src.getServer().overworld();
+                BlockPos at = BlockPos.containing(src.getPosition());
+                for (int dx = -r; dx <= r; dx++)
+                    for (int dz = -r; dz <= r; dz++) {
+                        LevelChunk ch = level.getChunkSource().getChunkNow((at.getX() >> 4) + dx, (at.getZ() >> 4) + dz);
+                        if (ch != null && !painted.contains(ch.getPos().pack())) {
+                            paint(level, ch);
+                            n++;
+                        }
+                    }
+                int fn = n;
+                src.sendSuccess(() -> Component.literal("Painted " + fn + " chunks."), true);
+                return n;
+            })))
+            .then(Commands.literal("info").executes(c -> {
+                var src = c.getSource();
+                src.sendSuccess(() -> Component.literal(network == null ? "No network." : "Network: " + network.segmentCount + " segments, "
+                    + network.lakes.size() + " lake cells; " + painted.size() + " chunks painted; auto " + auto), false);
+                return 1;
+            })));
+    }
+
+    static int setAuto(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        auto = on;
+        try {
+            Files.createDirectories(dir);
+            if (on) Files.writeString(dir.resolve("auto"), "on\n");
+            else Files.deleteIfExists(dir.resolve("auto"));
+        } catch (IOException ex) {
+            LOG.warn("Watershed: auto flag", ex);
+        }
+        src.sendSuccess(() -> Component.literal("Watershed auto-paint " + (on ? "on" : "off")), true);
+        return 1;
+    }
+
+    static boolean clearable(BlockState s) {
+        return s.isAir() || s.canBeReplaced() || s.is(net.minecraft.tags.BlockTags.FLOWERS) || s.is(net.minecraft.tags.BlockTags.REPLACEABLE);
+    }
+
+    /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
+    static void paint(ServerLevel level, LevelChunk c) {
+        painted.add(c.getPos().pack());
+        int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
+        BlockState water = Blocks.WATER.defaultBlockState();
+        List<Network.Segment> segs = network.segments.getOrDefault(Network.key(c.getPos().x(), c.getPos().z()), List.of());
+        int changed = 0;
+        for (int x = x0; x < x0 + 16; x++)
+            for (int z = z0; z < z0 + 16; z++) {
+                if (network.excluded(x + 0.5, z + 0.5)) continue;
+                int top = c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15);   // the top block's y
+                float lv = network.lakeLevel(x, z);
+                if (!Float.isNaN(lv)) {
+                    int to = (int) Math.floor(lv);
+                    for (int y = top + 1; y <= to; y++) {
+                        BlockPos p = new BlockPos(x, y, z);
+                        if (clearable(level.getBlockState(p))) {
+                            level.setBlock(p, water, 2 | 16);
+                            changed++;
+                        }
+                    }
+                    continue;
+                }
+                double best = 0;
+                for (Network.Segment s : segs) {
+                    double half = Math.max(0.5, s.width() / 2);
+                    if (s.width() >= 0.8 && s.distance(x + 0.5, z + 0.5) <= half) best = Math.max(best, s.width());
+                }
+                if (best <= 0) continue;
+                BlockPos bed = new BlockPos(x, top, z);
+                BlockState there = level.getBlockState(bed);
+                if (there.getFluidState().isSource()) continue;   // (already water)
+                level.setBlock(bed, water, 2 | 16);
+                BlockPos above = bed.above();
+                if (!level.getBlockState(above).isAir() && clearable(level.getBlockState(above))) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);
+                if (best >= 5) {   // (a river: two deep)
+                    BlockPos under = bed.below();
+                    if (!level.getBlockState(under).isAir()) level.setBlock(under, water, 2 | 16);
+                }
+                changed++;
+            }
+        if (changed > 0) c.markUnsaved();
+        try {
+            Files.createDirectories(dir);
+            Files.writeString(dir.resolve("painted.txt"), c.getPos().pack() + "\n", java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.APPEND);
+        } catch (IOException ex) {
+            LOG.warn("Watershed: painted.txt", ex);
+        }
+    }
+}
