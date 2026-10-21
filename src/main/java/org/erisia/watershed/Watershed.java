@@ -49,6 +49,7 @@ public final class Watershed {
     static Path dir;
 
     public Watershed(IEventBus modBus) {
+        Registry.register(modBus);
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, Watershed::started);
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
@@ -175,6 +176,47 @@ public final class Watershed {
         return y;
     }
 
+    /**
+     * The part of a trickle (under a block wide) that touches block (x, z): the segment clipped to the block's square
+     * grown by its half-width (so neighbouring beds' grooves meet), in block-local coordinates, appended as
+     * (x1, z1, x2, z2, width).
+     */
+    static void clip(Network.Segment s, int x, int z, java.util.List<Float> out) {
+        double r = Math.max(1.0 / 16, s.width() / 2);
+        double ax = s.x1() - x, az = s.z1() - z, bx = s.x2() - x, bz = s.z2() - z;
+        double t0 = 0, t1 = 1, dx = bx - ax, dz = bz - az;
+        double[][] lim = {{-dx, ax - (-r)}, {dx, (1 + r) - ax}, {-dz, az - (-r)}, {dz, (1 + r) - az}};
+        for (double[] l : lim) {
+            if (l[0] == 0) {
+                if (l[1] < 0) return;
+                continue;
+            }
+            double t = l[1] / l[0];
+            if (l[0] < 0) t0 = Math.max(t0, t);
+            else t1 = Math.min(t1, t);
+            if (t0 > t1) return;
+        }
+        out.add((float) (ax + t0 * dx));
+        out.add((float) (az + t0 * dz));
+        out.add((float) (ax + t1 * dx));
+        out.add((float) (az + t1 * dz));
+        out.add(s.width());
+    }
+
+    /** A stream bed in place of the ground block at (x, y, z) (a full block, no block entity), the plant over it gone. */
+    static void streamBed(ServerLevel level, int x, int y, int z, java.util.List<Float> pieces) {
+        BlockPos p = new BlockPos(x, y, z);
+        BlockState host = level.getBlockState(p);
+        if (host.is(Registry.STREAM_BED.get()) || host.hasBlockEntity() || !host.getFluidState().isEmpty()
+            || !host.isCollisionShapeFullBlock(level, p)) return;
+        level.setBlock(p, Registry.STREAM_BED.get().defaultBlockState(), 2 | 16);
+        float[] arr = new float[pieces.size()];
+        for (int i = 0; i < arr.length; i++) arr[i] = pieces.get(i);
+        if (level.getBlockEntity(p) instanceof StreamBedEntity e) e.set(host, arr);
+        BlockPos above = p.above();
+        if (!level.getBlockState(above).isAir() && clearable(level.getBlockState(above))) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);
+    }
+
     /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
     static void paint(ServerLevel level, LevelChunk c) {
         painted.add(c.getPos().pack());
@@ -199,9 +241,16 @@ public final class Watershed {
                     continue;
                 }
                 double best = 0;
+                java.util.List<Float> pieces = new java.util.ArrayList<>();
                 for (Network.Segment s : segs) {
-                    double half = Math.max(0.5, s.width() / 2);
-                    if (s.width() >= 0.8 && s.distance(x + 0.5, z + 0.5) <= half) best = Math.max(best, s.width());
+                    if (s.width() >= 0.8) {
+                        if (s.distance(x + 0.5, z + 0.5) <= Math.max(0.5, s.width() / 2)) best = Math.max(best, s.width());
+                    } else clip(s, x, z, pieces);
+                }
+                if (best <= 0 && !pieces.isEmpty()) {
+                    streamBed(level, x, top, z, pieces);
+                    changed++;
+                    continue;
                 }
                 if (best <= 0) continue;
                 BlockPos bed = new BlockPos(x, top, z);
