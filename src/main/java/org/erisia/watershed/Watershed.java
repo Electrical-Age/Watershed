@@ -61,7 +61,7 @@ public final class Watershed {
         try {
             if (Files.exists(p)) {
                 network = Network.load(p);
-                LOG.info("Watershed: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakes.size(),
+                LOG.info("Watershed: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakeKeys.length,
                     network.exclusions.size());
             } else LOG.info("Watershed: no network at {}", p);
             Path done = dir.resolve("painted.txt");
@@ -130,7 +130,7 @@ public final class Watershed {
             .then(Commands.literal("info").executes(c -> {
                 var src = c.getSource();
                 src.sendSuccess(() -> Component.literal(network == null ? "No network." : "Network: " + network.segmentCount + " segments, "
-                    + network.lakes.size() + " lake cells; " + painted.size() + " chunks painted; auto " + auto), false);
+                    + network.lakeKeys.length + " lake cells; " + painted.size() + " chunks painted; auto " + auto), false);
                 return 1;
             })));
     }

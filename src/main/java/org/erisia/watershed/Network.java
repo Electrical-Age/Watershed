@@ -17,7 +17,7 @@ import java.util.Map;
  * level, exclusion circles; indexed by chunk.
  */
 public final class Network {
-    public record Segment(float x1, float z1, float x2, float z2, float width, float q) {
+    public record Segment(float x1, float z1, float x2, float z2, float width, float q) {   // (~200k: tens of MB at most)
         /** Distance from (x, z) to the segment. */
         double distance(double x, double z) {
             double dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz;
@@ -32,8 +32,9 @@ public final class Network {
 
     public final int half, cell;
     public final Map<Long, List<Segment>> segments = new HashMap<>();
-    /** Lake level by cell key (cx, cz packed). */
-    public final Map<Long, Float> lakes = new HashMap<>();
+    /** Lake cells: sorted cell keys (cx, cz packed) and their levels (arrays: a map of boxed values took ~100 MB). */
+    long[] lakeKeys = new long[0];
+    float[] lakeLevels = new float[0];
     public final List<Circle> exclusions = new ArrayList<>();
     public int segmentCount;
 
@@ -64,7 +65,21 @@ public final class Network {
                 for (int cz = d0; cz <= d1; cz++) n.segments.computeIfAbsent(key(cx, cz), k -> new ArrayList<>(2)).add(s);
         }
         int nl = b.getInt();
-        for (int i = 0; i < nl; i++) n.lakes.put(key(b.getInt(), b.getInt()), b.getFloat());
+        long[] keys = new long[nl];
+        float[] lv = new float[nl];
+        Integer[] order = new Integer[nl];
+        for (int i = 0; i < nl; i++) {
+            keys[i] = key(b.getInt(), b.getInt());
+            lv[i] = b.getFloat();
+            order[i] = i;
+        }
+        java.util.Arrays.sort(order, (p1, p2) -> Long.compare(keys[p1], keys[p2]));
+        n.lakeKeys = new long[nl];
+        n.lakeLevels = new float[nl];
+        for (int i = 0; i < nl; i++) {
+            n.lakeKeys[i] = keys[order[i]];
+            n.lakeLevels[i] = lv[order[i]];
+        }
         int ne = b.getInt();
         for (int i = 0; i < ne; i++) n.exclusions.add(new Circle(b.getFloat(), b.getFloat(), b.getFloat()));
         return n;
@@ -73,8 +88,8 @@ public final class Network {
     /** The lake level over block column (x, z), or NaN. */
     public float lakeLevel(int x, int z) {
         int cx = Math.floorDiv(x + half, cell), cz = Math.floorDiv(z + half, cell);
-        Float v = lakes.get(key(cx, cz));
-        return v == null ? Float.NaN : v;
+        int i = java.util.Arrays.binarySearch(lakeKeys, key(cx, cz));
+        return i < 0 ? Float.NaN : lakeLevels[i];
     }
 
     public boolean excluded(double x, double z) {
