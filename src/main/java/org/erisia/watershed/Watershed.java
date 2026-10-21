@@ -220,6 +220,10 @@ public final class Watershed {
         return true;
     }
 
+    static boolean inStructure(ServerLevel level, BlockPos p) {
+        return level.structureManager().getStructureWithPieceAt(p, h -> true).isValid();
+    }
+
     /** The widest segment over (x, z) (a wide stream's segment, for a bed on a slope). */
     static Network.Segment widest(List<Network.Segment> segs, int x, int z) {
         Network.Segment best = null;
@@ -253,6 +257,9 @@ public final class Watershed {
             for (int z = z0; z < z0 + 16; z++) {
                 if (network.excluded(x + 0.5, z + 0.5)) continue;
                 int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
+                // not into structures (AdventurAgent: a marsh flooded a desert village's plaza): no water where any
+                // structure has a piece at the ground or just above it
+                if (inStructure(level, new BlockPos(x, top + 1, z)) || inStructure(level, new BlockPos(x, top, z))) continue;
                 float lv = network.lakeLevel(x, z);
                 if (!Float.isNaN(lv)) {
                     int to = (int) Math.floor(lv);
