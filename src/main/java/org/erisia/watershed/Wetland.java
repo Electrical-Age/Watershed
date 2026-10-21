@@ -51,7 +51,7 @@ final class Wetland {
         BlockState up = level.getBlockState(above);
         if (!up.isAir() && !Watershed.clearable(up)) return 0;
         int n = 0;
-        if (pond(x, z)) {
+        if (pond(x, z) && Watershed.contained(level, x, y, z)) {   // (a pond at a terrace's edge poured over it: AdventurAgent)
             level.setBlock(g, Blocks.WATER.defaultBlockState(), 2 | 16);
             n++;
             if (!up.isAir()) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);

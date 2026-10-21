@@ -182,6 +182,7 @@ public final class Watershed {
      * (x1, z1, x2, z2, width).
      */
     static void clip(Network.Segment s, int x, int z, java.util.List<Float> out) {
+        if (s == null) return;
         double r = Math.max(1.0 / 16, s.width() / 2);
         double ax = s.x1() - x, az = s.z1() - z, bx = s.x2() - x, bz = s.z2() - z;
         double t0 = 0, t1 = 1, dx = bx - ax, dz = bz - az;
@@ -201,6 +202,30 @@ public final class Watershed {
         out.add((float) (ax + t1 * dx));
         out.add((float) (az + t1 * dz));
         out.add(s.width());
+    }
+
+    /**
+     * Would a water source at (x, y, z) stay put: every side at that height solid ground or water (AdventurAgent: a
+     * source painted at a knoll's foot or a terrace's edge poured down the slope as a cascade or a dome)? Unloaded
+     * neighbours count as open.
+     */
+    static boolean contained(ServerLevel level, int x, int y, int z) {
+        for (net.minecraft.core.Direction d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos n = new BlockPos(x + d.getStepX(), y, z + d.getStepZ());
+            if (!level.hasChunkAt(n)) return false;
+            BlockState s = level.getBlockState(n);
+            if (s.getFluidState().isSource() || s.is(Registry.STREAM_BED.get())) continue;
+            if (!s.isCollisionShapeFullBlock(level, n)) return false;
+        }
+        return true;
+    }
+
+    /** The widest segment over (x, z) (a wide stream's segment, for a bed on a slope). */
+    static Network.Segment widest(List<Network.Segment> segs, int x, int z) {
+        Network.Segment best = null;
+        for (Network.Segment s : segs)
+            if (s.distance(x + 0.5, z + 0.5) <= Math.max(0.5, s.width() / 2) && (best == null || s.width() > best.width())) best = s;
+        return best;
     }
 
     /** A stream bed in place of the ground block at (x, y, z) (a full block, no block entity), the plant over it gone. */
@@ -257,6 +282,14 @@ public final class Watershed {
                     continue;
                 }
                 if (best <= 0) continue;
+                if (!contained(level, x, top, z)) {   // (on a slope: a bed, not a source that would pour down it)
+                    clip(widest(segs, x, z), x, z, pieces);
+                    if (!pieces.isEmpty()) {
+                        streamBed(level, x, top, z, pieces);
+                        changed++;
+                    }
+                    continue;
+                }
                 BlockPos bed = new BlockPos(x, top, z);
                 BlockState there = level.getBlockState(bed);
                 if (there.getFluidState().isSource()) continue;   // (already water)
