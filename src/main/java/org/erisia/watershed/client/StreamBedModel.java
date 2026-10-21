@@ -62,18 +62,22 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         this.particle = particle;
     }
 
-    /** The groove: pixels (x, z) within width/2 of a piece. */
+    /**
+     * The groove: pixels within width/2 of a piece, on an 18x18 grid: the block's 16x16 and a pixel of each neighbour
+     * round it, so a wall is drawn at the block's edge only where the neighbour's groove doesn't go on (AdventurAgent:
+     * reddish slivers at the seams, holes into the block where the two grooves didn't line up). Index (px+1)*18 + pz+1.
+     */
     static boolean[] mask(float[] p) {
-        boolean[] m = new boolean[256];
+        boolean[] m = new boolean[18 * 18];
         for (int i = 0; i + 4 < p.length; i += 5) {
             double x1 = p[i], z1 = p[i + 1], x2 = p[i + 2], z2 = p[i + 3], r = Math.max(1.0 / 16, p[i + 4] / 2);
-            for (int px = 0; px < 16; px++)
-                for (int pz = 0; pz < 16; pz++) {
+            for (int px = -1; px <= 16; px++)
+                for (int pz = -1; pz <= 16; pz++) {
                     double x = (px + 0.5) / 16, z = (pz + 0.5) / 16;
                     double dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz;
                     double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((x - x1) * dx + (z - z1) * dz) / l2));
                     double ex = x1 + t * dx - x, ez = z1 + t * dz - z;
-                    if (ex * ex + ez * ez <= r * r) m[px * 16 + pz] = true;
+                    if (ex * ex + ez * ez <= r * r) m[(px + 1) * 18 + pz + 1] = true;
                 }
         }
         return m;
@@ -97,25 +101,35 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                     break;
                 }
             }
-        boolean[] m = pieces == null ? new boolean[256] : mask(pieces);
+        boolean[] m = pieces == null ? new boolean[18 * 18] : mask(pieces);
         QuadCollection.Builder qb = new QuadCollection.Builder();
         MutableQuad q = new MutableQuad();
-        // the ground's sides and bottom whole; its top where there's no groove (rows of pixels merged)
+        // the ground's bottom whole; its sides whole below the groove, and above it only where the groove doesn't reach
+        // the edge (a stream bed doesn't occlude its neighbours, so a full side would stand across the next bed's groove)
+        float floor = 1 - DEPTH / 16f;
         for (Direction d : Direction.values()) {
             if (d == Direction.UP || face[d.get3DDataValue()] == null) continue;
-            q.reset().setFrom(face[d.get3DDataValue()]);
-            q.setCubeFace(d, 0, 0, 0, 1, 1, 1);
-            q.bakeUvsFromPosition();
-            qb.addCulledFace(d, q.toBakedQuad());
+            BakedQuad src = face[d.get3DDataValue()];
+            if (d == Direction.DOWN) {
+                box(q, qb, src, d, 0, 0, 0, 1, 0, 1, true);
+                continue;
+            }
+            box(q, qb, src, d, 0, 0, 0, 1, floor, 1, true);
+            for (int i = 0; i < 16; i++) {
+                int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
+                if (at(m, px, pz)) continue;
+                float a0 = i / 16f, a1 = (i + 1) / 16f;
+                if (d.getAxis() == Direction.Axis.X) box(q, qb, src, d, 0, floor, a0, 1, 1, a1, true);
+                else box(q, qb, src, d, a0, floor, 0, a1, 1, 1, true);
+            }
         }
         BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
-        float floor = 1 - DEPTH / 16f;
         for (int px = 0; px < 16; px++) {
             int pz = 0;
             while (pz < 16) {
-                boolean g = m[px * 16 + pz];
+                boolean g = at(m, px, pz);
                 int z0 = pz;
-                while (pz < 16 && m[px * 16 + pz] == g) pz++;
+                while (pz < 16 && at(m, px, pz) == g) pz++;
                 float x0 = px / 16f, x1 = (px + 1) / 16f, za = z0 / 16f, zb = pz / 16f;
                 if (!g) {
                     if (top != null) box(q, qb, top, Direction.UP, x0, 1, za, x1, 1, zb, true);
@@ -133,14 +147,18 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         if (side != null)
             for (int px = 0; px < 16; px++)
                 for (int pz = 0; pz < 16; pz++) {
-                    if (!m[px * 16 + pz]) continue;
+                    if (!at(m, px, pz)) continue;
                     float x0 = px / 16f, x1 = (px + 1) / 16f, z0 = pz / 16f, z1 = (pz + 1) / 16f;
-                    if (px > 0 && !m[(px - 1) * 16 + pz]) wall(q, qb, side, Direction.EAST, x0, z0, x0, z1, floor);
-                    if (px < 15 && !m[(px + 1) * 16 + pz]) wall(q, qb, side, Direction.WEST, x1, z0, x1, z1, floor);
-                    if (pz > 0 && !m[px * 16 + pz - 1]) wall(q, qb, side, Direction.SOUTH, x0, z0, x1, z0, floor);
-                    if (pz < 15 && !m[px * 16 + pz + 1]) wall(q, qb, side, Direction.NORTH, x0, z1, x1, z1, floor);
+                    if (!at(m, px - 1, pz)) wall(q, qb, side, Direction.EAST, x0, z0, x0, z1, floor);
+                    if (!at(m, px + 1, pz)) wall(q, qb, side, Direction.WEST, x1, z0, x1, z1, floor);
+                    if (!at(m, px, pz - 1)) wall(q, qb, side, Direction.SOUTH, x0, z0, x1, z0, floor);
+                    if (!at(m, px, pz + 1)) wall(q, qb, side, Direction.NORTH, x0, z1, x1, z1, floor);
                 }
         parts.add(new SimpleModelWrapper(qb.build(), true, particle));
+    }
+
+    static boolean at(boolean[] m, int px, int pz) {
+        return m[(px + 1) * 18 + pz + 1];
     }
 
     static void box(MutableQuad q, QuadCollection.Builder qb, BakedQuad src, Direction d, float x0, float y0, float z0, float x1, float y1, float z1,
@@ -158,6 +176,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         q.setCubeFace(d, Math.min(xa, xb), floor, Math.min(za, zb), Math.max(xa, xb), 1, Math.max(za, zb));
         q.bakeUvsFromPosition();
         q.setTintIndex(-1);   // (a grass block's side has no tint; its top's tint would turn the dirt green)
+        q.setAmbientOcclusion(false);   // (AdventurAgent: AO made the 2-pixel walls near black)
         qb.addUnculledFace(q.toBakedQuad());
     }
 
