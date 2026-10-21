@@ -36,6 +36,8 @@ public final class Weather {
     static it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap chunkRain = new it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap();
     static it.unimi.dsi.fastutil.longs.LongOpenHashSet chunkThunder = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     static final double WET = 0.06;
+    /** Debug: the chunk tick's precipitation checks so far: vanilla, under a shower, dry. */
+    public static final long[] precipitationTicks = new long[3];
     /** How far round each player the server's rain is worked out (blocks). */
     static final double SERVER_REACH = 320;
 
@@ -207,6 +209,37 @@ public final class Weather {
         }
         chunkRain = rain;
         chunkThunder = thunder;
+        strikes(level, t);
+    }
+
+    /** Thunder cells strike: each near a player about once in STRIKE_EVERY seconds at its height, somewhere under its
+     *  core, by vanilla's targeting (rods first) and only in loaded, running chunks (vanilla's own per-chunk odds are
+     *  too rare to notice: AdventurAgent saw none in 4 minutes). */
+    static final double STRIKE_EVERY = 12;
+
+    static void strikes(ServerLevel level, long t) {
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (ServerPlayer p : level.players())
+            for (RainCells.Cell c : near(t, p.getX(), p.getZ(), SERVER_REACH)) {
+                if (!c.thunder() || !seen.add(c.id())) continue;
+                double e = c.envelope(t);
+                if (e < 0.3 || level.getRandom().nextDouble() > e / STRIKE_EVERY) continue;
+                double[] pos = c.pos(t);
+                double a = level.getRandom().nextDouble() * 2 * Math.PI, r = Math.sqrt(level.getRandom().nextDouble()) * c.radius() * 0.6;
+                int x = (int) Math.floor(pos[0] + r * Math.cos(a)), z = (int) Math.floor(pos[1] + r * Math.sin(a));
+                if (!level.hasChunk(x >> 4, z >> 4) || !level.isPositionEntityTicking(new net.minecraft.core.BlockPos(x, level.getSeaLevel(), z)))
+                    continue;
+                if (!StasisCompat.running(level, new net.minecraft.core.BlockPos(x, level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z), z)))
+                    continue;   // (stopped land: no strike)
+                net.minecraft.core.BlockPos target = ((org.erisia.watershed.mixin.ServerLevelInvoker) level)
+                    .watershed$lightningTarget(new net.minecraft.core.BlockPos(x, 0, z));
+                if (!level.isRainingAt(target) && level.precipitationAt(target) == net.minecraft.world.level.biome.Biome.Precipitation.NONE) continue;
+                var bolt = net.minecraft.world.entity.EntityTypes.LIGHTNING_BOLT.create(level, net.minecraft.world.entity.EntitySpawnReason.EVENT);
+                if (bolt != null) {
+                    bolt.snapTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(target));
+                    level.addFreshEntity(bolt);
+                }
+            }
     }
 
     static void tick(MinecraftServer server) {

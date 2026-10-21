@@ -6,7 +6,8 @@
     "LevelMixin",
     "LevelRainMixin",
     "ServerRainMixin",
-    "FireBlockMixin"
+    "FireBlockMixin",
+    "ServerLevelInvoker"
   ],
   "client": [
     "client.ClientLevelMixin"

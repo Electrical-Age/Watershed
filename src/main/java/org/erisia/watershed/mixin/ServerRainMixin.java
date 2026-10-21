@@ -19,6 +19,7 @@ public abstract class ServerRainMixin {
     @WrapOperation(method = "tickPrecipitation", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;isRaining()Z"))
     private boolean watershed$precipitation(ServerLevel level, Operation<Boolean> original, BlockPos pos) {
         Boolean r = Weather.rainingAt(level, pos);
+        Weather.precipitationTicks[r == null ? 0 : r ? 1 : 2]++;   // (debug: /watershed weather)
         return r != null ? r : original.call(level);
     }
 
