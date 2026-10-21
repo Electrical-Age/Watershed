@@ -19,6 +19,8 @@ public final class Climate {
     public final int nc;
     /** Coarse fields (nc x nc). */
     public final double[] rain, evap, windU, windV;
+    /** Mean ground height per coarse cell (64 where unknown). */
+    public final double[] ground;
     /** Per cell, m/year. */
     public final float[] runoff;
 
@@ -50,6 +52,8 @@ public final class Climate {
                 temp[k] /= cnt[k];
                 down[k] /= cnt[k];
             }
+        ground = new double[m];
+        for (int k = 0; k < m; k++) ground[k] = valid[k] ? g[k] : 64;
         double s = 1.0 / F;   // (sigmas below are in cells, as in climate.py; the coarse grid is F cells a step)
         double[] gs = Filters.masked(g, valid, nc, nc, 64 * s);
         double[] rainB = Filters.masked(down, valid, nc, nc, 32 * s);

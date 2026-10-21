@@ -30,21 +30,22 @@ public final class Weather {
     static final double FEED = 1536;
     static RainCells cells;
     static int nc, half, step;
-    static float[] windU, windV, rain;
+    static float[] windU, windV, rain, ground;
     /** Test cells (/watershed weather spawn): kept apart from the pure cells (Argon), dropped when they end. */
     static final List<RainCells.Cell> forced = new ArrayList<>();
 
     private Weather() {
     }
 
-    /** climate.bin: "WSC1", nc, half, block step of the grid, then u, v (m/s) and rain (mm/year) as floats. */
+    /** climate.bin: "WSC2", nc, half, block step of the grid, then u, v (m/s), rain (mm/year) and mean ground height as
+     *  floats ("WSC1": no ground). */
     static void save(Path p, Climate c, int half) throws IOException {
         try (DataOutputStream o = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(p), 1 << 16))) {
-            o.writeInt(0x57534331);
+            o.writeInt(0x57534332);
             o.writeInt(c.nc);
             o.writeInt(half);
             o.writeInt(Cells.CELL * Climate.F);
-            for (double[] a : new double[][]{c.windU, c.windV, c.rain}) for (double v : a) o.writeFloat((float) (Double.isNaN(v) ? 0 : v));
+            for (double[] a : new double[][]{c.windU, c.windV, c.rain, c.ground}) for (double v : a) o.writeFloat((float) (Double.isNaN(v) ? 0 : v));
         }
     }
 
@@ -56,14 +57,18 @@ public final class Weather {
             return;
         }
         try (DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(p), 1 << 16))) {
-            if (in.readInt() != 0x57534331) throw new IOException("not WSC1");
+            int magic = in.readInt();
+            if (magic != 0x57534331 && magic != 0x57534332) throw new IOException("not WSC1/2");
             nc = in.readInt();
             half = in.readInt();
             step = in.readInt();
             windU = new float[nc * nc];
             windV = new float[nc * nc];
             rain = new float[nc * nc];
-            for (float[] a : new float[][]{windU, windV, rain}) for (int i = 0; i < a.length; i++) a[i] = in.readFloat();
+            ground = new float[nc * nc];
+            java.util.Arrays.fill(ground, 64);
+            for (float[] a : magic == 0x57534332 ? new float[][]{windU, windV, rain, ground} : new float[][]{windU, windV, rain})
+                for (int i = 0; i < a.length; i++) a[i] = in.readFloat();
             cells = new RainCells(seed, new RainCells.Field() {
                 @Override
                 public double[] wind(double x, double z) {
@@ -161,6 +166,8 @@ public final class Weather {
                 data[k++] = c.thunder() ? 1 : 0;
                 data[k++] = c.life();
                 data[k++] = t - c.birth();
+                data[k++] = (float) (c.id() & 0xFFFFF);   // (an id for its look; exact as a float)
+                data[k++] = (float) sample(ground, pos[0], pos[1]);
             }
             double[] w = {sample(windU, p.getX(), p.getZ()), sample(windV, p.getX(), p.getZ())};
             Feed f = new Feed(t, (float) cells.climate(p.getX(), p.getZ()), (float) w[0], (float) w[1], data);
@@ -169,9 +176,10 @@ public final class Weather {
     }
 
     /** What a client needs for local weather: cells (PER floats each: x, z, vx, vz per tick, radius, peak, thunder,
-     *  life, age), the climate factor and the wind (m/s) at the player, at game time t. */
+     *  life, age, id bits, mean ground height under it), the climate factor and the wind (m/s) at the player, at game
+     *  time t. */
     public record Feed(long time, float climate, float windU, float windV, float[] cells) implements CustomPacketPayload {
-        public static final int PER = 9;
+        public static final int PER = 11;
         public static final Type<Feed> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Watershed.MODID, "weather"));
         public static final StreamCodec<ByteBuf, Feed> CODEC = StreamCodec.of((buf, f) -> {
             buf.writeLong(f.time);
@@ -184,7 +192,7 @@ public final class Weather {
             long t = buf.readLong();
             float c = buf.readFloat(), u = buf.readFloat(), v = buf.readFloat();
             int n = buf.readInt();
-            if (n < 0 || n > 9 * 4096) throw new IllegalArgumentException("weather feed too long: " + n);
+            if (n < 0 || n > PER * 4096) throw new IllegalArgumentException("weather feed too long: " + n);
             float[] a = new float[n];
             for (int i = 0; i < n; i++) a[i] = buf.readFloat();
             return new Feed(t, c, u, v, a);
