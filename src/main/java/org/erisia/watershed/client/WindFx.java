@@ -62,8 +62,14 @@ public final class WindFx {
     static void fog(net.neoforged.neoforge.client.event.ViewportEvent.RenderFog e) {
         float s = oStorm + (storm - oStorm) * (float) e.getPartialTick();
         if (s <= 0.001f) return;
-        e.setFarPlaneDistance(e.getFarPlaneDistance() + (20 - e.getFarPlaneDistance()) * s);
-        e.setNearPlaneDistance(e.getNearPlaneDistance() * (1 - s));
+        // all the fog distances close in (AdventurAgent: the environmental ones alone left land visible 60+ blocks off)
+        var d = e.getFogData();
+        d.environmentalStart *= 1 - s;
+        d.environmentalEnd += (20 - d.environmentalEnd) * s;
+        d.renderDistanceStart *= 1 - s;
+        d.renderDistanceEnd += (28 - d.renderDistanceEnd) * s;
+        d.skyEnd += (24 - d.skyEnd) * s;
+        d.cloudEnd += (32 - d.cloudEnd) * s;
     }
 
     static void fogColor(net.neoforged.neoforge.client.event.ViewportEvent.ComputeFogColor e) {
@@ -108,7 +114,10 @@ public final class WindFx {
             sand.pitchTarget = (float) (0.9 + 0.2 * Math.min(1, speed / 14));
         }
         oStorm = storm;
-        float stormTarget = dryHere ? (float) (Math.max(0, Math.min(1, (speed - 9) / 5)) * outdoors) : 0;
+        // (a sandstorm hugs the ground: it thins out 30-60 blocks up)
+        double above = cam.y - mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, cp.getX(), cp.getZ());
+        double low = Math.max(0, Math.min(1, (60 - above) / 30));
+        float stormTarget = dryHere ? (float) (Math.max(0, Math.min(1, (speed - 9) / 5)) * outdoors * low) : 0;
         storm += Math.max(-0.01f, Math.min(0.01f, stormTarget - storm));
         // the bits: a few a tick, more in strong wind; spawned upwind so they cross the view
         if (outdoors <= 0 || speed < 3) return;
