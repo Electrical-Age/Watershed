@@ -265,7 +265,13 @@ public final class Watershed {
                 String msg = Lakes.describe(src.getServer().overworld(), at.getX(), at.getZ());
                 src.sendSuccess(() -> Component.literal(msg), false);
                 return 1;
-            }).then(Commands.literal("advance").then(Commands.argument("days", IntegerArgumentType.integer(1, 60)).executes(c -> {
+            }).then(Commands.literal("set").then(Commands.argument("stage", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(-64, 320)).executes(c -> {
+                var src = c.getSource();
+                BlockPos at = BlockPos.containing(src.getPosition());
+                String msg = Lakes.setStage(src.getServer().overworld(), at.getX(), at.getZ(), com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(c, "stage"));
+                src.sendSuccess(() -> Component.literal(msg), true);
+                return 1;
+            }))).then(Commands.literal("advance").then(Commands.argument("days", IntegerArgumentType.integer(1, 60)).executes(c -> {
                 int d = IntegerArgumentType.getInteger(c, "days");
                 Lakes.offset += d * 20L;
                 c.getSource().sendSuccess(() -> Component.literal("Lakes run " + d + " game days ahead (" + Lakes.offset / 20 + " in all; the rain of those days)."), true);

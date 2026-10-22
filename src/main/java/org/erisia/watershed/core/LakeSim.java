@@ -86,7 +86,7 @@ public final class LakeSim {
 
     double meanOut(int lake) {
         Hydro.Lake l = hy.lakes[lake];
-        return l.outflow(hy.eqStage[lake]);
+        return l.outflow(hy.eqStage[lake]) + hy.seepage(lake, hy.eqStage[lake]);
     }
 
     /** Bring a lake (and first everything upstream of it) to epoch e. */
@@ -137,6 +137,8 @@ public final class LakeSim {
                 double st = l.stage(v);
                 double q = Math.min(l.outflow(st), Math.max(0, v - l.spillVolume()) / dts + fromLand / dt);
                 double ev = Math.min(l.evaporation(st), Math.max(0, v) / dts);
+                double sp = Math.min(hy.seepage(k, st), Math.max(0, v) / dts);
+                q += sp;
                 v += fromLand / SUB - (q + ev) * dts;
                 if (v < 0) v = 0;
                 out += q * dts;

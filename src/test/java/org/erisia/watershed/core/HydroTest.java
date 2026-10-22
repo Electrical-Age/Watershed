@@ -64,7 +64,7 @@ public class HydroTest {
         float s = hy.eqStage[0];
         assertTrue(s >= l.spill(), "full: " + s + " vs spill " + l.spill());
         assertTrue(s < l.spill() + 1, "a fraction of a block over the spill: " + (s - l.spill()));
-        assertEquals(hy.meanIn[0], l.outflow(s) + l.evaporation(s), 1e-4 * hy.meanIn[0] + 1e-12);
+        assertEquals(hy.meanIn[0], l.outflow(s) + l.evaporation(s) + hy.seepage(0, s), 1e-4 * hy.meanIn[0] + 1e-12);
     }
 
     @Test

@@ -107,6 +107,15 @@ public final class Hydro {
     /** Long-run mean inflow (m³/s: local + upstream mean outflows) and the equilibrium stage, per lake. */
     public final double[] meanIn;
     public final float[] eqStage;
+    /**
+     * Seepage at the spill (m³/s): water leaving through the ground and the outlet's bed below the overflow, falling
+     * linearly with depth to nothing at the bed. Without it a full lake only lost water to evaporation and stood still
+     * for weeks of game time (Baughn wants a dry spell to show over several game days): sized so a lake would drain
+     * most of its spill volume in SEEP_DAYS game days of no inflow, but at most half its surplus over evaporation, so
+     * lakes that are full under the mean climate stay full.
+     */
+    public final double[] seep;
+    public static final double SEEP_DAYS = 3;
 
     Hydro(int half, Lake[] lakes, long[] cellKeys, int[] cellLake) {
         this.half = half;
@@ -116,6 +125,7 @@ public final class Hydro {
         this.order = topo(lakes);
         this.meanIn = new double[lakes.length];
         this.eqStage = new float[lakes.length];
+        this.seep = new double[lakes.length];
         equilibrium();
     }
 
@@ -156,10 +166,11 @@ public final class Hydro {
             meanIn[i] += in;
             double qin = meanIn[i];
             double eFull = l.evaporation(l.spill);
+            seep[i] = Math.min(0.5 * Math.max(0, qin - eFull), l.spillVolume() / (SEEP_DAYS * 1200 * LakeSim.SPEED));
             float s;
-            if (qin > eFull) {
+            if (qin > eFull + seep[i]) {
                 // head where the weir passes the surplus
-                double surplus = qin - eFull, lo = 0, hi = 1;
+                double surplus = qin - eFull - seep[i], lo = 0, hi = 1;
                 while (l.outflow(l.spill + hi) < surplus && hi < 64) hi *= 2;
                 for (int it = 0; it < 40; it++) {
                     double mid = 0.5 * (lo + hi);
@@ -167,20 +178,27 @@ public final class Hydro {
                     else hi = mid;
                 }
                 s = (float) (l.spill + hi);
-                out[i] = l.outflow(s);
+                out[i] = l.outflow(s) + seep[i];
             } else {
                 double lo = l.bed, hi = l.spill;
                 for (int it = 0; it < 40; it++) {
                     double mid = 0.5 * (lo + hi);
-                    if (l.evaporation(mid) < qin) lo = mid;
+                    if (l.evaporation(mid) + seepage(i, mid) < qin) lo = mid;
                     else hi = mid;
                 }
                 s = (float) lo;
-                out[i] = 0;
+                out[i] = seepage(i, s);
             }
             eqStage[i] = s;
             if (l.down >= 0) meanIn[l.down] += out[i];
         }
+    }
+
+    /** Seepage (m³/s) of lake i at stage s. */
+    public double seepage(int i, double s) {
+        Lake l = lakes[i];
+        double f = (s - l.bed) / Math.max(0.25, l.spill - l.bed);
+        return seep[i] * Math.max(0, Math.min(1, f));
     }
 
     // ---- building from the compute

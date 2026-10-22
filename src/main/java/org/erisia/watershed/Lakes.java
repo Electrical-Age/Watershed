@@ -54,6 +54,8 @@ public final class Lakes {
     static final int REACH = 192;
     static final java.util.ArrayDeque<Long> syncQueue = new java.util.ArrayDeque<>();
     static final Set<Long> syncQueued = new HashSet<>();
+    /** Lakes asked about, and until when (server tick) they're kept current. */
+    static final java.util.Map<Integer, Long> watched = new java.util.HashMap<>();
 
     static boolean active() {
         return hy != null;
@@ -76,6 +78,8 @@ public final class Lakes {
                 st[i] = s.stage(i);
                 tp[i] = (int) Math.floor(st[i]);
             }
+            Path of = d.resolve("lake-offset.txt");
+            offset = Files.exists(of) ? Long.parseLong(Files.readString(of).trim()) : 0;
             Path tf = d.resolve("lake-tops.dat");
             if (Files.exists(tf))
                 try (DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(tf)))) {
@@ -103,7 +107,19 @@ public final class Lakes {
                 t.setPriority(Thread.MIN_PRIORITY);
                 return t;
             });
-            Watershed.LOG.info("Watershed: {} lakes ({} run before)", n, java.util.Arrays.stream(s.epoch).filter(e -> e != Long.MIN_VALUE).count());
+            int full = 0, part = 0, dry = 0;
+            double drop = 0;
+            for (int i = 0; i < n; i++) {
+                double gap = h.lakes[i].spill() - h.eqStage[i];
+                if (gap <= 0.25) full++;
+                else if (h.eqStage[i] - h.lakes[i].bed() < 0.5) dry++;
+                else {
+                    part++;
+                    drop += gap;
+                }
+            }
+            Watershed.LOG.info("Watershed: {} lakes ({} run before): at equilibrium {} full, {} lower (mean {} blocks under the spill), {} dry beds",
+                n, java.util.Arrays.stream(s.epoch).filter(e -> e != Long.MIN_VALUE).count(), full, part, String.format("%.1f", part > 0 ? drop / part : 0), dry);
         } catch (IOException | RuntimeException ex) {
             Watershed.LOG.error("Watershed: could not load the lakes", ex);
             hy = null;
@@ -134,6 +150,8 @@ public final class Lakes {
                 for (int v : tp) o.writeInt(v);
             }
             Files.move(tmp, tf, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            // (the test clock too: lakes run ahead stay ahead, or they'd wait for the game to catch up)
+            Files.writeString(dir.resolve("lake-offset.txt"), Long.toString(offset));
         } catch (IOException ex) {
             Watershed.LOG.warn("Watershed: could not save the lakes", ex);
         }
@@ -181,6 +199,10 @@ public final class Lakes {
                     if (l >= 0) want.add(l);
                 }
         }
+        // lakes asked about (/watershed lake) are kept current for 10 minutes, players or not
+        long nowT = server.getTickCount();
+        watched.values().removeIf(until -> until < nowT);
+        want.addAll(watched.keySet());
         if (want.isEmpty()) return;
         long e = epochNow(level);
         // stopped lakes (Stasis): their outlet's land, read here on the main thread
@@ -297,11 +319,31 @@ public final class Lakes {
         if (changed > 0) c.markUnsaved();
     }
 
+    /** /watershed lake set <stage> (tests): the lake under (x, z) gets the storage of that stage now. */
+    static String setStage(ServerLevel level, int x, int z, double st) {
+        if (hy == null) return "No lakes.";
+        int l = lakeAt(x, z);
+        if (l < 0) return "No lake here.";
+        watched.put(l, (long) level.getServer().getTickCount() + 12000);
+        long e = epochNow(level);
+        MinecraftServer server = level.getServer();
+        worker.submit(() -> {
+            sim.advance(l, e, (i, lk, ep) -> ratio(lk, ep, List.of()), null);
+            sim.storage[l] = hy.lakes[l].volume(st);
+            double[] s2 = stage.clone();
+            s2[l] = sim.stage(l);
+            stage = s2;
+            server.execute(() -> applyTops(level, s2));
+        });
+        return String.format("Lake %d set to stage %.2f.", l, st);
+    }
+
     /** /watershed lake: the lake under the caller. */
     static String describe(ServerLevel level, int x, int z) {
         if (hy == null) return "No lakes (no hydro.bin).";
         int l = lakeAt(x, z);
         if (l < 0) return "No lake here.";
+        watched.put(l, (long) level.getServer().getTickCount() + 12000);
         Hydro.Lake lk = hy.lakes[l];
         double s = stage[l];
         double v = lk.volume(s), vs = lk.spillVolume();
