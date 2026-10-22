@@ -54,6 +54,7 @@ public final class WindFx {
 
     /** The sandstorm's strength now, 0..1 (eased): dry land outdoors in wind over ~9 m/s. */
     static float storm, oStorm;
+    static double steady;
     static WindSound sand;
 
     static WindSound sound;
@@ -62,6 +63,11 @@ public final class WindFx {
     static void fog(net.neoforged.neoforge.client.event.ViewportEvent.RenderFog e) {
         float s = oStorm + (storm - oStorm) * (float) e.getPartialTick();
         if (s <= 0.001f) return;
+        var mc = Minecraft.getInstance();
+        if (mc.level != null) {   // (gentle breathing with the gusts, not on and off)
+            var cam = mc.gameRenderer.mainCamera().position();
+            s *= (float) Math.min(1, 0.8 + 0.25 * gust(cam.x, cam.z, mc.level.getGameTime() + e.getPartialTick()));
+        }
         // all the fog distances close in (AdventurAgent: the environmental ones alone left land visible 60+ blocks off)
         var d = e.getFogData();
         d.environmentalStart *= 1 - s;
@@ -117,8 +123,10 @@ public final class WindFx {
         // (a sandstorm hugs the ground: it thins out 30-60 blocks up)
         double above = cam.y - mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, cp.getX(), cp.getZ());
         double low = Math.max(0, Math.min(1, (60 - above) / 30));
-        float stormTarget = dryHere ? (float) (Math.max(0, Math.min(1, (speed - 9) / 5)) * outdoors * low) : 0;
-        storm += Math.max(-0.01f, Math.min(0.01f, stormTarget - storm));
+        // (from the wind averaged over ~10 s: AdventurAgent saw it pulse clear and sandy with each gust)
+        steady += (speed - steady) * 0.005;
+        float stormTarget = dryHere ? (float) (Math.max(0, Math.min(1, (steady - 9) / 5)) * outdoors * low) : 0;
+        storm += Math.max(-0.005f, Math.min(0.005f, stormTarget - storm));
         // the bits: a few a tick, more in strong wind; spawned upwind so they cross the view
         if (outdoors <= 0 || speed < 3) return;
         RandomSource r = mc.level.getRandom();
