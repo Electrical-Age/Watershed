@@ -36,6 +36,8 @@ public final class Weather {
     static it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap chunkRain = new it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap();
     static it.unimi.dsi.fastutil.longs.LongOpenHashSet chunkThunder = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     static final double WET = 0.06;
+    /** The spot whose snow and ice the chunk tick is doing (server thread), else null. */
+    public static volatile net.minecraft.core.BlockPos precipitationSpot;
     /** Debug: the chunk tick's precipitation checks so far: vanilla, under a shower, dry. */
     public static final long[] precipitationTicks = new long[3];
     /** How far round each player the server's rain is worked out (blocks). */

@@ -23,6 +23,19 @@ public abstract class ServerRainMixin {
         return r != null ? r : original.call(level);
     }
 
+    /** While the chunk tick does one spot's snow and ice, isRaining() answers for that spot (LevelRainMixin): Lithium
+     *  skips the whole precipitation tick on the global isRaining() before vanilla's own check (AdventurAgent: ~5
+     *  precipitation ticks a second server-wide, no snow). */
+    @WrapOperation(method = "tickChunk", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;tickPrecipitation(Lnet/minecraft/core/BlockPos;)V"))
+    private void watershed$precipitationSpot(ServerLevel level, BlockPos pos, Operation<Void> original) {
+        Weather.precipitationSpot = pos;
+        try {
+            original.call(level, pos);
+        } finally {
+            Weather.precipitationSpot = null;
+        }
+    }
+
     @WrapOperation(method = "tickThunder", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;isRaining()Z"))
     private boolean watershed$thunderRain(ServerLevel level, Operation<Boolean> original, LevelChunk chunk) {
         Boolean r = Weather.thunderAt(level, chunk.getPos().x(), chunk.getPos().z());

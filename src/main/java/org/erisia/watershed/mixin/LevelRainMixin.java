@@ -16,6 +16,16 @@ import org.spongepowered.asm.mixin.injection.At;
  */
 @Mixin(Level.class)
 public abstract class LevelRainMixin {
+    /** During a chunk tick's snow-and-ice step (ServerRainMixin), the global isRaining() is that spot's. */
+    @org.spongepowered.asm.mixin.injection.Inject(method = "isRaining", at = @At("HEAD"), cancellable = true)
+    private void watershed$spot(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        BlockPos spot = Weather.precipitationSpot;
+        if (spot != null && (Object) this instanceof ServerLevel sl) {
+            Boolean r = Weather.rainingAt(sl, spot);
+            if (r != null) cir.setReturnValue(r);
+        }
+    }
+
     @WrapOperation(method = "precipitationAt", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;isRaining()Z"))
     private boolean watershed$local(Level level, Operation<Boolean> original, BlockPos pos) {
         if (level instanceof ServerLevel sl) {
