@@ -21,8 +21,7 @@ public final class WindFx {
     }
 
     static double gust(double x, double z, double t) {
-        // (mean 1: the map's wind is the mean, gusts go a third above and below it)
-        return 1.0 + 0.3 * Math.sin(t / 37.0 + x / 90.0) * Math.sin(t / 23.0 - z / 70.0) + 0.12 * Math.sin(t / 6.1 + (x + z) / 25.0);
+        return Weather.gust(x, z, t);
     }
 
     /** Wind (blocks per tick) at (x, z) now: the feed's wind at the player (smooth over hundreds of blocks) with gusts,

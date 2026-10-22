@@ -67,6 +67,15 @@ public final class Watershed {
         modBus.addListener(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent.class, e ->
             e.registrar("1").optional().playToClient(Weather.Feed.TYPE, Weather.Feed.CODEC, (p, ctx) -> WeatherHooks.feedSink.accept(p)));
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, Watershed::loggedOut);
+        // EA's wind turbine and wind sensor read the wind here (Baughn): the speed (m/s) in the overworld, NaN elsewhere
+        modBus.addListener(net.neoforged.fml.event.lifecycle.InterModEnqueueEvent.class, e -> {
+            java.util.function.ToDoubleBiFunction<Level, net.minecraft.core.BlockPos> wind = (lvl, pos) -> {
+                if (!(lvl instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return Double.NaN;
+                double[] w = Weather.windAt(sl, pos.getX() + 0.5, pos.getZ() + 0.5);
+                return w == null ? Double.NaN : Math.hypot(w[0], w[1]);
+            };
+            net.neoforged.fml.InterModComms.sendTo("eln", "wind", () -> wind);
+        });
     }
 
     static void started(ServerStartedEvent e) {

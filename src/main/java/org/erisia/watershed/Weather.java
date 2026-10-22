@@ -119,6 +119,36 @@ public final class Weather {
         return out;
     }
 
+    /** Gusts: a factor round 1 on the map's wind, slowly varying in space and time (game ticks); the client's too. */
+    public static double gust(double x, double z, double t) {
+        // (mean 1: the map's wind is the mean, gusts go a third above and below it)
+        return 1.0 + 0.3 * Math.sin(t / 37.0 + x / 90.0) * Math.sin(t / 23.0 - z / 70.0) + 0.12 * Math.sin(t / 6.1 + (x + z) / 25.0);
+    }
+
+    /**
+     * The wind (m/s, east and south) at (x, z) now, as the client shows it (WindFx.windAt): the map's wind with gusts,
+     * plus the outflow round showers (~3 m/s) and thunder cells (~11 m/s). Null without a climate. EA's wind turbine
+     * reads it (Baughn), through Utils.windSource.
+     */
+    public static double[] windAt(ServerLevel level, double x, double z) {
+        if (windU == null) return null;
+        long t = level.getGameTime();
+        double g = gust(x, z, t);
+        double u = sample(windU, x, z) * g, v = sample(windV, x, z) * g;
+        if (cells != null)
+            for (RainCells.Cell c : near(t, x, z, 300)) {
+                double[] p = c.pos(t);
+                if (p == null) continue;
+                double reach = c.radius() * 1.6, dx = x - p[0], dz = z - p[1], d = Math.hypot(dx, dz);
+                if (d >= reach || d < 1e-3) continue;
+                double str = c.peak() * c.envelope(t) * (c.thunder() ? 11 : 3);
+                double m = str * Math.sin(Math.PI * d / reach) * (0.8 + 0.4 * gust(x * 1.7, z * 1.7, t * 1.9));
+                u += dx / d * m;
+                v += dz / d * m;
+            }
+        return new double[]{u, v};
+    }
+
     /** The rain level at (x, z) now (cells x climate factor). */
     public static double levelAt(ServerLevel level, double x, double z) {
         if (cells == null) return 0;
