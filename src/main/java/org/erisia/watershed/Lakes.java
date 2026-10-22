@@ -76,7 +76,7 @@ public final class Lakes {
             int[] tp = new int[n];
             for (int i = 0; i < n; i++) {
                 st[i] = s.stage(i);
-                tp[i] = (int) Math.floor(st[i]);
+                tp[i] = topOf(st[i]);
             }
             Path of = d.resolve("lake-offset.txt");
             offset = Files.exists(of) ? Long.parseLong(Files.readString(of).trim()) : 0;
@@ -260,11 +260,20 @@ public final class Lakes {
         return wsum > 0 ? sum / wsum / MEAN_LEVEL : 1;
     }
 
+    /**
+     * The highest water block for a water surface at stage s: block y holds water when it's more than half under the
+     * surface (a block at y fills y..y+1; heights are surfaces, as the heightmap's first air above the ground).
+     * AdventurAgent: with floor(s) the water stood a block higher than the model's lake.
+     */
+    static int topOf(double s) {
+        return (int) Math.floor(s - 0.5);
+    }
+
     /** New tops (with a 0.3 block hysteresis round each step) and their loaded chunks queued. */
     static void applyTops(ServerLevel level, double[] st) {
         for (int i = 0; i < st.length; i++) {
             int cur = top[i], nt = cur;
-            double s = st[i];
+            double s = st[i] - 0.5;   // (in topOf's terms)
             if (s >= cur + 1.3) nt = (int) Math.floor(s - 0.3);
             else if (s < cur - 0.3) nt = (int) Math.floor(s + 0.3);
             if (nt == cur) continue;
@@ -349,7 +358,7 @@ public final class Lakes {
         double v = lk.volume(s), vs = lk.spillVolume();
         return String.format("Lake %d: stage %.2f (top %d, applied %d), bed %.1f, spill %.1f, equilibrium %.2f; storage %.0f of %.0f m³ (%.0f%%); "
                 + "area %.0f m²; mean inflow %.4f m³/s (local %.4f), evaporation %.5f m³/s now; drains to %s; epoch %s (now %d)",
-            l, s, (int) Math.floor(s), waterTop(l), lk.bed(), lk.spill(), hy.eqStage[l], v, vs, 100 * v / Math.max(1, vs), lk.areaAt(s),
+            l, s, topOf(s), waterTop(l), lk.bed(), lk.spill(), hy.eqStage[l], v, vs, 100 * v / Math.max(1, vs), lk.areaAt(s),
             hy.meanIn[l], lk.qLocal(), lk.evaporation(s), lk.down() < 0 ? "the sea" : "lake " + lk.down(),
             sim.epoch[l] == Long.MIN_VALUE ? "never run" : String.valueOf(sim.epoch[l]), epochNow(level));
     }
