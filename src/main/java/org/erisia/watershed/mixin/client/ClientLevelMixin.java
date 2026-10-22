@@ -15,6 +15,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(ClientLevel.class)
 public abstract class ClientLevelMixin {
+    /** Under a roof in a shower the roof's own rain plays (RoofRain); vanilla's outdoor rain sound is held back. */
+    @com.llamalad7.mixinextras.injector.v2.WrapWithCondition(method = "tickWeatherEffects", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/multiplayer/ClientLevel;playLocalSound(Lnet/minecraft/core/BlockPos;Lnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFZ)V"))
+    private boolean watershed$roofed(ClientLevel level, BlockPos pos, net.minecraft.sounds.SoundEvent sound, net.minecraft.sounds.SoundSource source,
+                                     float volume, float pitch, boolean delay) {
+        return !org.erisia.watershed.client.RoofRain.underRoof();
+    }
+
     @Inject(method = "getPrecipitationAt", at = @At("HEAD"), cancellable = true)
     private void watershed$dry(BlockPos pos, CallbackInfoReturnable<Biome.Precipitation> cir) {
         if (ClientWeather.active() && ClientWeather.dry(pos.getX(), pos.getZ())) cir.setReturnValue(Biome.Precipitation.NONE);

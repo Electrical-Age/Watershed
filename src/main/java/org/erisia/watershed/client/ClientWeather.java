@@ -12,7 +12,8 @@ import org.erisia.watershed.core.RainCells;
  * follows thunder cells.
  */
 public final class ClientWeather {
-    static final double REACH = 16, WET = 0.06;
+    static final double REACH = 16;
+    public static final double WET = 0.06;
     static volatile Weather.Feed feed;
     static long receivedAt;
     static float rain, oRain, thunder, oThunder;
@@ -25,6 +26,7 @@ public final class ClientWeather {
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ClientTickEvent.Post.class, e -> {
             tick();
             WindFx.tick();
+            RoofRain.tick();
         });
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent.class, CellRenderer::submit);
         WeatherHooks.client = new WeatherHooks.Client() {
@@ -99,6 +101,24 @@ public final class ClientWeather {
         if (a < 0.2) return Math.pow(Math.sin(Math.PI / 2 * a / 0.2), 2);
         if (a > 0.7) return Math.pow(Math.sin(Math.PI / 2 * (1 - a) / 0.3), 2);
         return 1;
+    }
+
+    /** How opaque rain and snow streaks are, against vanilla's (Baughn: more transparent). */
+    public static final float RAIN_ALPHA = 0.5f;
+
+    /** The rain's slant (horizontal blocks per block of fall, x and z, pointing downwind): the wind at the camera over a
+     *  drop's fall speed (~9 m/s), at most 0.75. */
+    public static float[] slant() {
+        var mc = Minecraft.getInstance();
+        if (mc.gameRenderer == null) return new float[]{0, 0};
+        var cam = mc.gameRenderer.mainCamera().position();
+        double[] w = WindFx.windAt(cam.x, cam.z);   // (blocks per tick)
+        double sx = w[0] * 20 / 9, sz = w[1] * 20 / 9, m = Math.hypot(sx, sz);
+        if (m > 0.75) {
+            sx *= 0.75 / m;
+            sz *= 0.75 / m;
+        }
+        return new float[]{(float) sx, (float) sz};
     }
 
     /** A column that no shower covers. */

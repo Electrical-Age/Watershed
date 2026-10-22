@@ -10,7 +10,8 @@
     "ServerLevelInvoker"
   ],
   "client": [
-    "client.ClientLevelMixin"
+    "client.ClientLevelMixin",
+    "client.WeatherEffectRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

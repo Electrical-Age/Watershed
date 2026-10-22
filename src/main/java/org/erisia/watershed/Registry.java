@@ -35,6 +35,15 @@ public final class Registry {
     public static final DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent> WIND = SOUNDS.register("wind",
         () -> net.minecraft.sounds.SoundEvent.createVariableRangeEvent(net.minecraft.resources.Identifier.fromNamespaceAndPath(Watershed.MODID, "wind")));
 
+    /** Rain on a roof, by its material (client loops, RoofRain). */
+    public static final java.util.Map<String, DeferredHolder<net.minecraft.sounds.SoundEvent, net.minecraft.sounds.SoundEvent>> RAIN_ON = new java.util.LinkedHashMap<>();
+
+    static {
+        for (String m : new String[]{"wood", "stone", "metal", "glass", "leaves", "cloth"})
+            RAIN_ON.put(m, SOUNDS.register("rain_" + m, () -> net.minecraft.sounds.SoundEvent.createVariableRangeEvent(
+                net.minecraft.resources.Identifier.fromNamespaceAndPath(Watershed.MODID, "rain_" + m))));
+    }
+
     static void register(IEventBus modBus) {
         BLOCKS.register(modBus);
         BLOCK_ENTITIES.register(modBus);

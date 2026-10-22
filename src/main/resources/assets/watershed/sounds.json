@@ -7,5 +7,59 @@
       }
     ],
     "subtitle": "watershed.subtitle.wind"
+  },
+  "rain_wood": {
+    "sounds": [
+      {
+        "name": "watershed:rain_wood",
+        "stream": true
+      }
+    ],
+    "subtitle": "watershed.subtitle.rain_roof"
+  },
+  "rain_stone": {
+    "sounds": [
+      {
+        "name": "watershed:rain_stone",
+        "stream": true
+      }
+    ],
+    "subtitle": "watershed.subtitle.rain_roof"
+  },
+  "rain_metal": {
+    "sounds": [
+      {
+        "name": "watershed:rain_metal",
+        "stream": true
+      }
+    ],
+    "subtitle": "watershed.subtitle.rain_roof"
+  },
+  "rain_glass": {
+    "sounds": [
+      {
+        "name": "watershed:rain_glass",
+        "stream": true
+      }
+    ],
+    "subtitle": "watershed.subtitle.rain_roof"
+  },
+  "rain_leaves": {
+    "sounds": [
+      {
+        "name": "watershed:rain_leaves",
+        "stream": true
+      }
+    ],
+    "subtitle": "watershed.subtitle.rain_roof"
+  },
+  "rain_cloth": {
+    "sounds": [
+      {
+        "name": "watershed:rain_cloth",
+        "stream": true
+      }
+    ],
+    "subtitle": "watershed.subtitle.rain_roof"
   }
 }
