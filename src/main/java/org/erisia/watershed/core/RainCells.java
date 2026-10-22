@@ -160,14 +160,29 @@ public final class RainCells {
             int dur = FRONT_D_MIN + (int) (r.nextDouble() * (FRONT_D_MAX - FRONT_D_MIN));
             double len = FRONT_L_MIN + r.nextDouble() * (FRONT_L_MAX - FRONT_L_MIN);
             int n = FRONT_N_MIN + (int) (r.nextDouble() * (FRONT_N_MAX - FRONT_N_MIN + 1));
-            // the band lies across the drift at its centre and moves with it
-            double[] v = drift(cx, cz);
-            double vm = Math.hypot(v[0], v[1]);
-            double ax = vm > 1e-9 ? -v[1] / vm : 1, az = vm > 1e-9 ? v[0] / vm : 0;
+            // the band's centre drifts on the same wind as its cells (AdventurAgent: with a straight-line centre the
+            // band smeared along the wind); each cell is born on the band where it is then, across the drift there
+            int steps = dur / STEP + 2;
+            double[] pc = new double[2 * steps];
+            double px = cx, pz = cz;
+            for (int k = 0; k < steps; k++) {
+                pc[2 * k] = px;
+                pc[2 * k + 1] = pz;
+                double[] v1 = drift(px, pz);
+                double[] v2 = drift(px + v1[0] * STEP / 2, pz + v1[1] * STEP / 2);
+                px += v2[0] * STEP;
+                pz += v2[1] * STEP;
+            }
             for (int i = 0; i < n; i++) {
                 long birth = t0 + (long) (r.nextDouble() * dur);
+                double fk = (birth - t0) / (double) STEP;
+                int k = Math.min(steps - 2, (int) fk);
+                double fr = fk - k, bx = pc[2 * k] + (pc[2 * k + 2] - pc[2 * k]) * fr, bz = pc[2 * k + 1] + (pc[2 * k + 3] - pc[2 * k + 1]) * fr;
+                double[] v = drift(bx, bz);
+                double vm = Math.hypot(v[0], v[1]);
+                double ax = vm > 1e-9 ? -v[1] / vm : 1, az = vm > 1e-9 ? v[0] / vm : 0;
                 double along = (r.nextDouble() - 0.5) * len, across = Climate.gauss(r) * 60;
-                double x = cx + v[0] * (birth - t0) + ax * along - az * across, z = cz + v[1] * (birth - t0) + az * along + ax * across;
+                double x = bx + ax * along - az * across, z = bz + az * along + ax * across;
                 out.add(cell(r, mix(seed ^ 0xF00DL ^ (fx * 31L + fz) * 1000003L ^ fs * 7919L ^ f * 131L ^ i), birth, x, z));
             }
         }
