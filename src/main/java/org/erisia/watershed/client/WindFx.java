@@ -24,23 +24,63 @@ public final class WindFx {
         return 0.75 + 0.35 * Math.sin(t / 37.0 + x / 90.0) * Math.sin(t / 23.0 - z / 70.0) + 0.15 * Math.sin(t / 6.1 + (x + z) / 25.0);
     }
 
-    /** Wind (blocks per tick) at (x, z) now, gusts included: the feed's wind at the player (smooth over hundreds of blocks). */
+    /** Wind (blocks per tick) at (x, z) now: the feed's wind at the player (smooth over hundreds of blocks) with gusts,
+     *  plus the outflow of nearby showers (Baughn: too understated for a thunderstorm): air rushing out from under a
+     *  cell, strongest round its rim, ~3 m/s from a shower and ~11 from a thunder cell at full strength. */
     static double[] windAt(double x, double z) {
         Weather.Feed f = ClientWeather.feed;
         var mc = Minecraft.getInstance();
         if (f == null || mc.level == null || !ClientWeather.active()) return new double[]{0, 0};
         double g = gust(x, z, mc.level.getGameTime());
-        return new double[]{f.windU() / 20.0 * g, f.windV() / 20.0 * g};
+        double u = f.windU() * g, v = f.windV() * g;
+        long dt = mc.level.getGameTime() - ClientWeather.receivedAt;
+        float[] a = f.cells();
+        for (int i = 0; i + Weather.Feed.PER <= a.length; i += Weather.Feed.PER) {
+            double cx = a[i] + a[i + 2] * dt, cz = a[i + 1] + a[i + 3] * dt, reach = a[i + 4] * 1.6;
+            double dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz);
+            if (d >= reach || d < 1e-3) continue;
+            double str = a[i + 5] * ClientWeather.envelope(a[i + 8] + dt, a[i + 7]) * (a[i + 6] != 0 ? 11 : 3);
+            double m = str * Math.sin(Math.PI * d / reach) * (0.8 + 0.4 * gust(x * 1.7, z * 1.7, mc.level.getGameTime() * 1.9));
+            u += dx / d * m;
+            v += dz / d * m;
+        }
+        return new double[]{u / 20.0, v / 20.0};
     }
 
+    /** Dry land (sand blows): no precipitation, or hot. */
+    static boolean dry(net.minecraft.world.level.biome.Biome b) {
+        return !b.hasPrecipitation() || b.getBaseTemperature() >= 1.5f;
+    }
+
+    /** The sandstorm's strength now, 0..1 (eased): dry land outdoors in wind over ~9 m/s. */
+    static float storm, oStorm;
+    static WindSound sand;
+
     static WindSound sound;
+
+    /** Sandstorm fog: the view closes in to ~20 blocks and turns sandy. */
+    static void fog(net.neoforged.neoforge.client.event.ViewportEvent.RenderFog e) {
+        float s = oStorm + (storm - oStorm) * (float) e.getPartialTick();
+        if (s <= 0.001f) return;
+        e.setFarPlaneDistance(e.getFarPlaneDistance() + (20 - e.getFarPlaneDistance()) * s);
+        e.setNearPlaneDistance(e.getNearPlaneDistance() * (1 - s));
+    }
+
+    static void fogColor(net.neoforged.neoforge.client.event.ViewportEvent.ComputeFogColor e) {
+        float s = oStorm + (storm - oStorm) * (float) e.getPartialTick();
+        if (s <= 0.001f) return;
+        e.setRed(e.getRed() + (0.76f - e.getRed()) * s);
+        e.setGreen(e.getGreen() + (0.64f - e.getGreen()) * s);
+        e.setBlue(e.getBlue() + (0.44f - e.getBlue()) * s);
+    }
 
     static void tick() {
         var mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || !ClientWeather.active() || mc.isPaused()) return;
         Weather.Feed f = ClientWeather.feed;
         var cam = mc.gameRenderer.mainCamera().position();
-        double speed = Math.hypot(f.windU(), f.windV()) * gust(cam.x, cam.z, mc.level.getGameTime());   // m/s
+        double[] wc = windAt(cam.x, cam.z);
+        double speed = Math.hypot(wc[0], wc[1]) * 20;   // m/s, gusts and storm outflow included
         BlockPos cp = BlockPos.containing(cam);
         int skyLight = mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, cp);
         double outdoors = Math.max(0, (skyLight - 6) / 9.0);
@@ -56,13 +96,27 @@ public final class WindFx {
             sound.target = (float) vol * 0.7f;
             sound.pitchTarget = (float) (0.8 + 0.35 * Math.min(1, speed / 14));
         }
+        // dry land: sand hissing in the wind, and a sandstorm when it blows hard
+        boolean dryHere = dry(mc.level.getBiome(cp).value());
+        double sandVol = dryHere ? Math.max(0, Math.min(1, (speed - 2) / 10)) * outdoors * 0.45 : 0;
+        if (sandVol > 0.02 && (sand == null || sand.isStopped())) {
+            sand = new WindSound(Registry.SAND.get());
+            mc.getSoundManager().play(sand);
+        }
+        if (sand != null) {
+            sand.target = (float) sandVol;
+            sand.pitchTarget = (float) (0.9 + 0.2 * Math.min(1, speed / 14));
+        }
+        oStorm = storm;
+        float stormTarget = dryHere ? (float) (Math.max(0, Math.min(1, (speed - 9) / 5)) * outdoors) : 0;
+        storm += Math.max(-0.01f, Math.min(0.01f, stormTarget - storm));
         // the bits: a few a tick, more in strong wind; spawned upwind so they cross the view
         if (outdoors <= 0 || speed < 3) return;
         RandomSource r = mc.level.getRandom();
-        int n = (int) Math.min(6, (speed - 3) * 0.5 * outdoors + r.nextDouble());
+        int n = (int) Math.min(12, (speed - 2.5) * 0.8 * outdoors + r.nextDouble()) + (int) (storm * 22);
         double ux = f.windU() / Math.max(1e-6, Math.hypot(f.windU(), f.windV())), uz = f.windV() / Math.max(1e-6, Math.hypot(f.windU(), f.windV()));
         for (int i = 0; i < n; i++) {
-            double ang = r.nextDouble() * 2 * Math.PI, rad = 4 + r.nextDouble() * 18;
+            double ang = r.nextDouble() * 2 * Math.PI, rad = (storm > 0.2 ? 1 : 4) + r.nextDouble() * (storm > 0.2 ? 10 : 18);
             double x = cam.x + rad * Math.cos(ang) - ux * 8, z = cam.z + rad * Math.sin(ang) - uz * 8;
             int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
             if (!mc.level.hasChunk(bx >> 4, bz >> 4)) continue;
@@ -103,7 +157,11 @@ public final class WindFx {
         float target, pitchTarget = 1;
 
         WindSound() {
-            super(Registry.WIND.get(), SoundSource.AMBIENT, RandomSource.create());
+            this(Registry.WIND.get());
+        }
+
+        WindSound(net.minecraft.sounds.SoundEvent e) {
+            super(e, SoundSource.AMBIENT, RandomSource.create());
             this.looping = true;
             this.delay = 0;
             this.volume = 0.001f;

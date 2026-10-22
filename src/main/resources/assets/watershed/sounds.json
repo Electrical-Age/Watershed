@@ -61,5 +61,14 @@
       }
     ],
     "subtitle": "watershed.subtitle.rain_roof"
+  },
+  "sand": {
+    "sounds": [
+      {
+        "name": "watershed:sand",
+        "stream": true
+      }
+    ],
+    "subtitle": "watershed.subtitle.sand"
   }
 }

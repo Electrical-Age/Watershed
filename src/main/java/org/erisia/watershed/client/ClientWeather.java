@@ -29,6 +29,8 @@ public final class ClientWeather {
             RoofRain.tick();
         });
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent.class, CellRenderer::submit);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ViewportEvent.RenderFog.class, WindFx::fog);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ViewportEvent.ComputeFogColor.class, WindFx::fogColor);
         WeatherHooks.client = new WeatherHooks.Client() {
             @Override
             public boolean active() {
