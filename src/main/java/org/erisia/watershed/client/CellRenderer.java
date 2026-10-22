@@ -39,6 +39,8 @@ public final class CellRenderer {
     static final net.minecraft.resources.Identifier PUFFS = net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID,
         "textures/environment/cloud_puffs.png");
     static net.minecraft.client.renderer.rendertype.RenderType cloudType;
+    /** All of this frame's alphas are scaled by this (a sandstorm hides the sky). */
+    static float fade = 1;
 
     static net.minecraft.client.renderer.rendertype.RenderType cloudType() {
         if (cloudType == null) cloudType = net.minecraft.client.renderer.rendertype.RenderType.create("watershed_cloud_puffs",
@@ -83,6 +85,10 @@ public final class CellRenderer {
             list.add(new Shower(cx, cz, a[i + 4], s, a[i + 6] != 0, (int) a[i + 9], ground, Math.hypot(cx - cam.x, cz - cam.z)));
         }
         if (list.isEmpty()) return;
+        // (our clouds have no fog: in a sandstorm they fade with the view instead; AdventurAgent saw them through it)
+        float clear = 1 - Math.min(1, WindFx.storm * 1.3f);
+        if (clear <= 0.02f) return;
+        fade = clear;
         list.sort((p, q) -> Double.compare(q.dist(), p.dist()));   // (back to front)
         double wu = f.windU(), wv = f.windV(), wm = Math.max(1e-6, Math.hypot(wu, wv));
         double climate = f.climate();
@@ -197,15 +203,15 @@ public final class CellRenderer {
     }
 
     static void vtx(VertexConsumer buf, PoseStack.Pose pose, Vec3 cam, double x, double y, double z, float u, float v, int[] c, int a) {
-        buf.addVertex(pose, (float) (x - cam.x), (float) (y - cam.y), (float) (z - cam.z)).setUv(u, v).setColor(c[0], c[1], c[2], a);
+        buf.addVertex(pose, (float) (x - cam.x), (float) (y - cam.y), (float) (z - cam.z)).setUv(u, v).setColor(c[0], c[1], c[2], (int) (a * fade));
     }
 
     static void quad(VertexConsumer buf, PoseStack.Pose pose, Vec3 cam,
                      double x0, double y0, double z0, int a0, double x1, double y1, double z1, int a1,
                      double x2, double y2, double z2, int a2, double x3, double y3, double z3, int a3, int[] c) {
-        buf.addVertex(pose, (float) (x0 - cam.x), (float) (y0 - cam.y), (float) (z0 - cam.z)).setColor(c[0], c[1], c[2], a0);
-        buf.addVertex(pose, (float) (x1 - cam.x), (float) (y1 - cam.y), (float) (z1 - cam.z)).setColor(c[0], c[1], c[2], a1);
-        buf.addVertex(pose, (float) (x2 - cam.x), (float) (y2 - cam.y), (float) (z2 - cam.z)).setColor(c[0], c[1], c[2], a2);
-        buf.addVertex(pose, (float) (x3 - cam.x), (float) (y3 - cam.y), (float) (z3 - cam.z)).setColor(c[0], c[1], c[2], a3);
+        buf.addVertex(pose, (float) (x0 - cam.x), (float) (y0 - cam.y), (float) (z0 - cam.z)).setColor(c[0], c[1], c[2], (int) (a0 * fade));
+        buf.addVertex(pose, (float) (x1 - cam.x), (float) (y1 - cam.y), (float) (z1 - cam.z)).setColor(c[0], c[1], c[2], (int) (a1 * fade));
+        buf.addVertex(pose, (float) (x2 - cam.x), (float) (y2 - cam.y), (float) (z2 - cam.z)).setColor(c[0], c[1], c[2], (int) (a2 * fade));
+        buf.addVertex(pose, (float) (x3 - cam.x), (float) (y3 - cam.y), (float) (z3 - cam.z)).setColor(c[0], c[1], c[2], (int) (a3 * fade));
     }
 }
