@@ -18,10 +18,10 @@ public final class RainTest {
         RainCells rc = new RainCells(20261021L, f);
         // determinism: a cell list for one place, asked two ways
         long t = 5_000_000L;
-        var A = rc.active(t, 100, 100, 50);
+        var A = rc.active(t, 100, 100, 2500);
         RainCells rc2 = new RainCells(20261021L, f);
         rc2.active(t, 9000, -4000, 3000);
-        var B = rc2.active(t, 100, 100, 50);
+        var B = rc2.active(t, 100, 100, 2500);
         System.out.println("determinism: " + A.size() + " vs " + B.size() + " cells, same ids " + A.stream().map(RainCells.Cell::id).toList()
             .equals(B.stream().map(RainCells.Cell::id).toList()));
         double mean = RainCells.meanLevel();

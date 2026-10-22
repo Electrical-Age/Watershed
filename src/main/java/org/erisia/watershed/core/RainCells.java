@@ -29,9 +29,21 @@ public final class RainCells {
     /** Drift: a sixth of the wind (Baughn: a third of the first half-speed), at most 4/3 blocks a second. */
     public static final double DRIFT = 0.5 / 3, VMAX = 4.0 / 3 / 20;
     public static final double REF_RAIN = 1000;   // mm/year: C = 1
-    /** Cells per tile-slot (mean): ~8 % of the time under a cell's core at C = 1. */
+    /** Cells per tile-slot (mean, fronts' included): how much of the time a place is under a cell. */
     public static final double PER_SLOT = 6.5;
     public static final int REACH = (int) Math.ceil(VMAX * LIFE_MAX + R_MAX * THUNDER_R);
+    /**
+     * Fronts (Baughn: at least 70 % of cells come in fronts): bands across the wind, FRONT_L long, whose cells are born
+     * along the band over FRONT_D as it drifts, so the band passes over as a line of showers. Kept in their own
+     * space-time tiles (FTILE x FSLOT); the total number of cells (so the rain) is unchanged, only grouped.
+     */
+    public static final double FRONT_SHARE = 0.72;
+    public static final int FTILE = 4096, FSLOT = 4 * SLOT;
+    public static final int FRONT_D_MIN = 36000, FRONT_D_MAX = 60000, FRONT_N_MIN = 14, FRONT_N_MAX = 26;
+    public static final double FRONT_L_MIN = 1200, FRONT_L_MAX = 3000;
+    static final double FRONTS_PER = FRONT_SHARE * PER_SLOT * ((double) FTILE * FTILE / ((double) TILE * TILE)) * ((double) FSLOT / SLOT)
+        / ((FRONT_N_MIN + FRONT_N_MAX) / 2.0);
+    public static final int FREACH = (int) Math.ceil(VMAX * (FRONT_D_MAX + LIFE_MAX) + FRONT_L_MAX / 2 + 3 * 60 + R_MAX * THUNDER_R);
 
     public interface Field {
         /** Wind at block (x, z), blocks per second (u, v). */
@@ -87,7 +99,7 @@ public final class RainCells {
 
     final long seed;
     final Field field;
-    final ConcurrentHashMap<Long, List<Cell>> cache = new ConcurrentHashMap<>();
+    final ConcurrentHashMap<Long, List<Cell>> cache = new ConcurrentHashMap<>(), frontCache = new ConcurrentHashMap<>();
     volatile long cachedSlot = Long.MIN_VALUE;
 
     public RainCells(long seed, Field field) {
@@ -107,41 +119,82 @@ public final class RainCells {
         return cache.computeIfAbsent(key, k -> make(tx, tz, s));
     }
 
-    List<Cell> make(int tx, int tz, long s) {
-        java.util.SplittableRandom r = new java.util.SplittableRandom(mix(seed ^ mix(tx * 0x9E3779B97F4A7C15L + tz) ^ mix(s * 0xC2B2AE3D27D4EB4FL)));
-        // Poisson count by inversion
+    /** Poisson(lambda) by inversion. */
+    static int poisson(java.util.SplittableRandom r, double lambda) {
         int n = 0;
-        double p = Math.exp(-PER_SLOT), cum = p, u = r.nextDouble();
-        while (u > cum && n < 40) {
+        double p = Math.exp(-lambda), cum = p, u = r.nextDouble();
+        while (u > cum && n < 200) {
             n++;
-            p *= PER_SLOT / n;
+            p *= lambda / n;
             cum += p;
         }
+        return n;
+    }
+
+    /** The isolated cells (the share not in fronts) born in tile (tx, tz) during slot s. */
+    List<Cell> make(int tx, int tz, long s) {
+        java.util.SplittableRandom r = new java.util.SplittableRandom(mix(seed ^ mix(tx * 0x9E3779B97F4A7C15L + tz) ^ mix(s * 0xC2B2AE3D27D4EB4FL)));
+        int n = poisson(r, PER_SLOT * (1 - FRONT_SHARE));
         List<Cell> out = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             long birth = s * SLOT + (long) (r.nextDouble() * SLOT);
             double x = (tx + r.nextDouble()) * TILE, z = (tz + r.nextDouble()) * TILE;
-            int life = LIFE_MIN + (int) (r.nextDouble() * (LIFE_MAX - LIFE_MIN));
-            boolean thunder = r.nextDouble() < 1 / 15.0;
-            double radius = R_MIN + (R_MAX - R_MIN) * Math.pow(r.nextDouble(), 1.5);
-            double peak = 0.35 + 0.65 * Math.sqrt(r.nextDouble());
-            if (thunder) {
-                radius *= THUNDER_R;
-                peak = Math.min(1.6, peak * 1.6);
-            }
-            int steps = life / STEP + 2;
-            float[] path = new float[2 * steps];
-            for (int k = 0; k < steps; k++) {
-                path[2 * k] = (float) x;
-                path[2 * k + 1] = (float) z;
-                double[] v1 = drift(x, z);
-                double[] v2 = drift(x + v1[0] * STEP / 2, z + v1[1] * STEP / 2);
-                x += v2[0] * STEP;
-                z += v2[1] * STEP;
-            }
-            out.add(new Cell(mix(seed ^ (tx * 31L + tz) * 1000003L ^ s * 7919L ^ i), birth, life, (float) radius, (float) peak, thunder, path));
+            out.add(cell(r, mix(seed ^ (tx * 31L + tz) * 1000003L ^ s * 7919L ^ i), birth, x, z));
         }
         return out;
+    }
+
+    /** The fronts' cells for front tile (fx, fz) and front slot fs. */
+    public List<Cell> fronts(int fx, int fz, long fs) {
+        long key = (((long) fx & 0xFFFFF) << 44) | (((long) fz & 0xFFFFF) << 24) | (fs & 0xFFFFFF);
+        return frontCache.computeIfAbsent(key, k -> makeFronts(fx, fz, fs));
+    }
+
+    List<Cell> makeFronts(int fx, int fz, long fs) {
+        java.util.SplittableRandom r = new java.util.SplittableRandom(mix(seed ^ 0x5DEECE66DL ^ mix(fx * 0x9E3779B97F4A7C15L + fz) ^ mix(fs * 0xD6E8FEB86659FD93L)));
+        int nf = poisson(r, FRONTS_PER);
+        List<Cell> out = new ArrayList<>();
+        for (int f = 0; f < nf; f++) {
+            long t0 = fs * FSLOT + (long) (r.nextDouble() * FSLOT);
+            double cx = (fx + r.nextDouble()) * FTILE, cz = (fz + r.nextDouble()) * FTILE;
+            int dur = FRONT_D_MIN + (int) (r.nextDouble() * (FRONT_D_MAX - FRONT_D_MIN));
+            double len = FRONT_L_MIN + r.nextDouble() * (FRONT_L_MAX - FRONT_L_MIN);
+            int n = FRONT_N_MIN + (int) (r.nextDouble() * (FRONT_N_MAX - FRONT_N_MIN + 1));
+            // the band lies across the drift at its centre and moves with it
+            double[] v = drift(cx, cz);
+            double vm = Math.hypot(v[0], v[1]);
+            double ax = vm > 1e-9 ? -v[1] / vm : 1, az = vm > 1e-9 ? v[0] / vm : 0;
+            for (int i = 0; i < n; i++) {
+                long birth = t0 + (long) (r.nextDouble() * dur);
+                double along = (r.nextDouble() - 0.5) * len, across = Climate.gauss(r) * 60;
+                double x = cx + v[0] * (birth - t0) + ax * along - az * across, z = cz + v[1] * (birth - t0) + az * along + ax * across;
+                out.add(cell(r, mix(seed ^ 0xF00DL ^ (fx * 31L + fz) * 1000003L ^ fs * 7919L ^ f * 131L ^ i), birth, x, z));
+            }
+        }
+        return out;
+    }
+
+    /** One cell: its life, size, strength and drifting path from (x, z) at birth. */
+    Cell cell(java.util.SplittableRandom r, long id, long birth, double x, double z) {
+        int life = LIFE_MIN + (int) (r.nextDouble() * (LIFE_MAX - LIFE_MIN));
+        boolean thunder = r.nextDouble() < 1 / 15.0;
+        double radius = R_MIN + (R_MAX - R_MIN) * Math.pow(r.nextDouble(), 1.5);
+        double peak = 0.35 + 0.65 * Math.sqrt(r.nextDouble());
+        if (thunder) {
+            radius *= THUNDER_R;
+            peak = Math.min(1.6, peak * 1.6);
+        }
+        int steps = life / STEP + 2;
+        float[] path = new float[2 * steps];
+        for (int k = 0; k < steps; k++) {
+            path[2 * k] = (float) x;
+            path[2 * k + 1] = (float) z;
+            double[] v1 = drift(x, z);
+            double[] v2 = drift(x + v1[0] * STEP / 2, z + v1[1] * STEP / 2);
+            x += v2[0] * STEP;
+            z += v2[1] * STEP;
+        }
+        return new Cell(id, birth, life, (float) radius, (float) peak, thunder, path);
     }
 
     /** Drift velocity (blocks per tick) at (x, z): DRIFT x the wind, clamped to VMAX. */
@@ -158,9 +211,11 @@ public final class RainCells {
     /** The cells alive at time t whose disc may reach within range of (x, z). */
     public List<Cell> active(long t, double x, double z, double range) {
         long s1 = Math.floorDiv(t, SLOT), s0 = Math.floorDiv(t - LIFE_MAX, SLOT);
+        long f1 = Math.floorDiv(t, FSLOT), f0 = Math.floorDiv(t - FRONT_D_MAX - LIFE_MAX, FSLOT);
         if (s1 != cachedSlot) {   // (forget the slots no life can reach any more)
             cachedSlot = s1;
             cache.keySet().removeIf(k -> (k & 0xFFFFFF) < s0 - 1);   // (slots fit 24 bits for 2e11 ticks)
+            frontCache.keySet().removeIf(k -> (k & 0xFFFFFF) < f0 - 1);
         }
         int tx0 = (int) Math.floor((x - range - REACH) / TILE), tx1 = (int) Math.floor((x + range + REACH) / TILE);
         int tz0 = (int) Math.floor((z - range - REACH) / TILE), tz1 = (int) Math.floor((z + range + REACH) / TILE);
@@ -169,6 +224,15 @@ public final class RainCells {
             for (int tx = tx0; tx <= tx1; tx++)
                 for (int tz = tz0; tz <= tz1; tz++)
                     for (Cell c : born(tx, tz, s)) {
+                        double[] p = c.pos(t);
+                        if (p != null && Math.hypot(p[0] - x, p[1] - z) <= range + c.radius) out.add(c);
+                    }
+        int fx0 = (int) Math.floor((x - range - FREACH) / FTILE), fx1 = (int) Math.floor((x + range + FREACH) / FTILE);
+        int fz0 = (int) Math.floor((z - range - FREACH) / FTILE), fz1 = (int) Math.floor((z + range + FREACH) / FTILE);
+        for (long fs = f0; fs <= f1; fs++)
+            for (int fx = fx0; fx <= fx1; fx++)
+                for (int fz = fz0; fz <= fz1; fz++)
+                    for (Cell c : fronts(fx, fz, fs)) {
                         double[] p = c.pos(t);
                         if (p != null && Math.hypot(p[0] - x, p[1] - z) <= range + c.radius) out.add(c);
                     }
