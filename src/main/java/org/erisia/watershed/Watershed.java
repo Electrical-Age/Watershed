@@ -45,6 +45,12 @@ public final class Watershed {
     static Network network;
     static final Set<Long> painted = new HashSet<>();
     static final ArrayDeque<Long> queue = new ArrayDeque<>();
+    /**
+     * Lakes lowered so they don't drown a structure in their basin (Baughn: a village in a valley stood among sheer water
+     * walls, its columns kept dry and the rest filled): lake (Network.lakeAt) -> the highest water block. Saved in
+     * world/watershed/lake-caps.txt.
+     */
+    static final java.util.Map<Long, Integer> caps = new java.util.HashMap<>();
     static boolean auto;
     static Path dir;
     static Compute compute;
@@ -80,6 +86,12 @@ public final class Watershed {
             }
             Path done = dir.resolve("painted.txt");
             if (Files.exists(done)) for (String l : Files.readAllLines(done)) if (!l.isBlank()) painted.add(Long.parseLong(l.trim()));
+            Path lc = dir.resolve("lake-caps.txt");
+            if (Files.exists(lc))
+                for (String l : Files.readAllLines(lc)) {
+                    String[] f = l.trim().split("\\s+");
+                    if (f.length == 2) caps.merge(Long.parseLong(f[0]), Integer.parseInt(f[1]), Math::min);
+                }
             Path a = dir.resolve("auto");
             auto = Files.exists(a);
         } catch (IOException | RuntimeException ex) {
@@ -171,6 +183,7 @@ public final class Watershed {
         if (!auto || network == null || !(e.getLevel() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
         long k = e.getChunk().getPos().pack();
         if (!painted.contains(k)) queue.add(k);
+        else drainQueue.add(k);
     }
 
     /** Streams this wide and wider are vanilla water; narrower ones stream beds, whose grooves can follow a curve within
@@ -192,6 +205,13 @@ public final class Watershed {
                             if (!painted.contains(k) && !queue.contains(k) && level.getChunkSource().getChunkNow(pcx + dx, pcz + dz) != null) queue.add(k);
                         }
             }
+        while (!drainQueue.isEmpty()) {
+            long k = drainQueue.poll();
+            LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
+            if (c == null) continue;
+            capLakes(level, c, structureBoxes(level, c));
+            drain(level, c);
+        }
         if (queue.isEmpty()) return;
         for (int i = 0; i < 4 && !queue.isEmpty(); i++) {
             long k = queue.poll();
@@ -425,6 +445,71 @@ public final class Watershed {
         if (!level.getBlockState(above).isAir() && clearable(level.getBlockState(above))) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);
     }
 
+    /**
+     * A lake over a structure's ground drops to that ground, here and in every loaded chunk already painted (Baughn: a
+     * valley village stood among sheer water walls). Runs as a chunk is painted, and again whenever a painted chunk loads.
+     */
+    static void capLakes(ServerLevel level, LevelChunk c, List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes) {
+        int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
+        boolean lowered = false;
+        for (int x = x0; x < x0 + 16; x++)
+            for (int z = z0; z < z0 + 16; z++) {
+                long lake = network.lakeAt(x, z);
+                if (lake == 0 || network.excluded(x + 0.5, z + 0.5)) continue;
+                int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
+                if (!inStructure(boxes, x, top, z) || waterTop(lake, network.lakeLevel(x, z)) <= top) continue;
+                caps.put(lake, top);
+                lowered = true;
+                try {
+                    Files.createDirectories(dir);
+                    Files.writeString(dir.resolve("lake-caps.txt"), lake + " " + top + "\n", java.nio.file.StandardOpenOption.CREATE,
+                        java.nio.file.StandardOpenOption.APPEND);
+                } catch (IOException ex) {
+                    LOG.warn("Watershed: lake-caps.txt", ex);
+                }
+            }
+        if (lowered)
+            for (long k : painted) {
+                LevelChunk o = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
+                if (o != null && o != c) drain(level, o);
+            }
+    }
+
+    static List<net.minecraft.world.level.levelgen.structure.BoundingBox> structureBoxes(ServerLevel level, LevelChunk c) {
+        List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
+        for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
+        return boxes;
+    }
+
+    static final ArrayDeque<Long> drainQueue = new ArrayDeque<>();
+
+    /** The highest water block of a lake at level lv, lowered or not. */
+    static int waterTop(long lake, float lv) {
+        int to = (int) Math.floor(lv);
+        Integer cap = caps.get(lake);
+        return cap == null ? to : Math.min(to, cap);
+    }
+
+    /** A painted chunk's lake water above its lake's (new) cap goes (sources only: what the painter put there). */
+    static void drain(ServerLevel level, LevelChunk c) {
+        int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ(), n = 0;
+        for (int x = x0; x < x0 + 16; x++)
+            for (int z = z0; z < z0 + 16; z++) {
+                long lake = network.lakeAt(x, z);
+                Integer cap = lake == 0 ? null : caps.get(lake);
+                if (cap == null) continue;
+                int to = (int) Math.floor(network.lakeLevel(x, z));
+                for (int y = to; y > cap; y--) {
+                    BlockPos p = new BlockPos(x, y, z);
+                    if (level.getBlockState(p).is(Blocks.WATER) && level.getFluidState(p).isSource()) {
+                        level.setBlock(p, Blocks.AIR.defaultBlockState(), 2 | 16);
+                        n++;
+                    }
+                }
+            }
+        if (n > 0) c.markUnsaved();
+    }
+
     /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
     static void paint(ServerLevel level, LevelChunk c) {
         painted.add(c.getPos().pack());
@@ -435,6 +520,7 @@ public final class Watershed {
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
         for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
         int changed = 0;
+        capLakes(level, c, boxes);
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
                 if (network.excluded(x + 0.5, z + 0.5)) continue;
@@ -443,8 +529,9 @@ public final class Watershed {
                 // structure has a piece at the ground or just above it
                 if (inStructure(boxes, x, top, z)) continue;
                 float lv = network.lakeLevel(x, z);
+                if (!Float.isNaN(lv) && waterTop(network.lakeAt(x, z), lv) <= top && (int) Math.floor(lv) > top) continue;   // (a lowered lake's dry bed)
                 if (!Float.isNaN(lv) && (int) Math.floor(lv) > top) {   // (a dry shore column: the inflowing brook's bed goes on)
-                    int to = (int) Math.floor(lv);
+                    int to = waterTop(network.lakeAt(x, z), lv);
                     for (int y = top + 1; y <= to; y++) {
                         BlockPos p = new BlockPos(x, y, z);
                         if (clearable(level.getBlockState(p))) {

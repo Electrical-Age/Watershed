@@ -116,7 +116,40 @@ public final class Network {
             for (int i = 0; i < nm; i++) n.marshKeys[i] = key(b.getInt(), b.getInt());
             java.util.Arrays.sort(n.marshKeys);
         }
+        n.joinLakes();
         return n;
+    }
+
+    /** Each lake cell's lake: the index of one cell of it (side-by-side cells with the same level are one lake). */
+    int[] lakeOf = new int[0];
+
+    void joinLakes() {
+        int n = lakeKeys.length;
+        lakeOf = new int[n];
+        for (int i = 0; i < n; i++) lakeOf[i] = i;
+        for (int i = 0; i < n; i++) {
+            int cx = (int) (lakeKeys[i] >> 32), cz = (int) lakeKeys[i];
+            for (long k : new long[]{key(cx + 1, cz), key(cx, cz + 1)}) {
+                int j = java.util.Arrays.binarySearch(lakeKeys, k);
+                if (j >= 0 && lakeLevels[j] == lakeLevels[i]) {
+                    int a = root(i), c = root(j);
+                    if (a != c) lakeOf[Math.max(a, c)] = Math.min(a, c);
+                }
+            }
+        }
+        for (int i = 0; i < n; i++) lakeOf[i] = root(i);
+    }
+
+    private int root(int i) {
+        while (lakeOf[i] != i) i = lakeOf[i] = lakeOf[lakeOf[i]];
+        return i;
+    }
+
+    /** The lake over block column (x, z): the key of its root cell (stable across loads of the same network), or 0 if none. */
+    public long lakeAt(int x, int z) {
+        int cx = Math.floorDiv(x + half, cell), cz = Math.floorDiv(z + half, cell);
+        int i = java.util.Arrays.binarySearch(lakeKeys, key(cx, cz));
+        return i < 0 ? 0 : lakeKeys[lakeOf[i]] | 1L << 62;   // (bit 62: never 0)
     }
 
     /** The segments touching chunk (cx, cz). */
