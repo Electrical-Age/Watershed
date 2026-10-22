@@ -13,6 +13,7 @@ import org.erisia.watershed.Watershed;
 public final class WatershedClient {
     public WatershedClient(IEventBus modBus) {
         ClientWeather.init();
+        modBus.addListener(net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent.class, e -> e.registerPipeline(CellRenderer.CLOUD_PIPELINE));
         modBus.addListener(net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent.class, e -> {
             e.registerSpriteSet(Registry.GUST_LEAF.get(), s -> new GustParticle.Provider(s, 0.09f, 0.012f, 60));
             e.registerSpriteSet(Registry.GUST_DUST.get(), s -> new GustParticle.Provider(s, 0.05f, 0.004f, 50));

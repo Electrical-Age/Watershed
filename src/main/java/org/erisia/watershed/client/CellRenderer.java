@@ -28,6 +28,24 @@ import java.util.List;
 public final class CellRenderer {
     static final int RIM = 12;
 
+    /** Textured cloud puffs: position-tex-color, translucent, depth-tested without depth writes, and no terrain fog
+     *  (Baughn: the untextured puffs read as overlapping spheres). */
+    public static final com.mojang.renderpearl.api.pipeline.RenderPipeline CLOUD_PIPELINE =
+        com.mojang.renderpearl.api.pipeline.RenderPipeline.builder(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED_SNIPPET)
+            .withLocation(net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID, "pipeline/cloud_puffs"))
+            .withDepthStencilState(new com.mojang.renderpearl.api.pipeline.DepthStencilState(com.mojang.renderpearl.api.pipeline.CompareOp.GREATER_THAN_OR_EQUAL, false))
+            .withCull(false)
+            .build();
+    static final net.minecraft.resources.Identifier PUFFS = net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID,
+        "textures/environment/cloud_puffs.png");
+    static net.minecraft.client.renderer.rendertype.RenderType cloudType;
+
+    static net.minecraft.client.renderer.rendertype.RenderType cloudType() {
+        if (cloudType == null) cloudType = net.minecraft.client.renderer.rendertype.RenderType.create("watershed_cloud_puffs",
+            net.minecraft.client.renderer.rendertype.RenderSetup.builder(CLOUD_PIPELINE).withTexture("Sampler0", PUFFS).sortOnUpload().createRenderSetup());
+        return cloudType;
+    }
+
     private CellRenderer() {
     }
 
@@ -72,10 +90,15 @@ public final class CellRenderer {
         e.getSubmitNodeCollector().submitCustomGeometry(e.getPoseStack(), RenderTypes.debugQuads(), (pose, buf) -> {
             for (Shower s : list) {
                 double strength = Math.min(1, s.strength());
-                // each its own base height (AdventurAgent: all in one band, they lined up on the horizon like beads)
                 double b = base - 34 * hash(s.id(), 911);
                 shaft(buf, pose, cam, s, strength * Math.min(1, climate * 1.2), b, wu / wm, wv / wm, Math.min(0.27, wm * 0.03), time, skyR, skyG, skyB);
-                cloud(buf, pose, cam, s, strength, b, skyR, skyG, skyB);
+            }
+        });
+        e.getSubmitNodeCollector().submitCustomGeometry(e.getPoseStack(), cloudType(), (pose, buf) -> {
+            for (Shower s : list) {
+                // each its own base height (AdventurAgent: all in one band, they lined up on the horizon like beads)
+                double b = base - 34 * hash(s.id(), 911);
+                cloud(buf, pose, cam, s, Math.min(1, s.strength()), b, skyR, skyG, skyB);
             }
         });
     }
@@ -116,36 +139,40 @@ public final class CellRenderer {
         }
     }
 
-    /** The cloud: soft puffs heaped over the cell, darker below. */
+    /** The cloud: textured puffs heaped over the cell (flat-bottomed, billowing up), darker below. */
     static void cloud(VertexConsumer buf, PoseStack.Pose pose, Vec3 cam, Shower s, double strength, double base, double sr, double sg, double sb) {
-        int n = 9 + (int) (s.r() / 18);
+        int n = 14 + (int) (s.r() / 10);
         double top = (14 + s.r() * 0.22) * (s.thunder() ? 1.7 : 1);   // (bigger showers tower higher)
-        // puffs from far to near (a rough sort within the cell)
         double[][] puffs = new double[n][];
         for (int k = 0; k < n; k++) {
-            double ang = 2 * Math.PI * hash(s.id(), 3 * k), rad = s.r() * 0.75 * Math.sqrt(hash(s.id(), 3 * k + 1));
-            double y = base + top * Math.pow(hash(s.id(), 3 * k + 2), 1.4) * (1 - 0.5 * rad / s.r());
-            double size = s.r() * (0.32 + 0.22 * hash(s.id(), 7 * k + 5)) * (0.75 + 0.25 * strength);
+            double ang = 2 * Math.PI * hash(s.id(), 3 * k), rad = s.r() * 0.8 * Math.sqrt(hash(s.id(), 3 * k + 1));
+            double size = s.r() * (0.22 + 0.2 * hash(s.id(), 7 * k + 5)) * (0.75 + 0.25 * strength);
+            // the base is flat: puffs sit on it, the middle ones heaped higher
+            double y = base + size * 0.35 + top * Math.pow(hash(s.id(), 3 * k + 2), 1.3) * (1 - 0.6 * rad / s.r());
             double px = s.x() + rad * Math.cos(ang), pz = s.z() + rad * Math.sin(ang);
-            puffs[k] = new double[]{px, y, pz, size, -Math.hypot(px - cam.x, Math.hypot(y - cam.y, pz - cam.z))};
+            puffs[k] = new double[]{px, y, pz, size, -Math.hypot(px - cam.x, Math.hypot(y - cam.y, pz - cam.z)), k};
         }
-        java.util.Arrays.sort(puffs, (p, q) -> Double.compare(p[4], q[4]));
-        double a = Math.min(0.85, 0.35 + 0.55 * strength);
+        java.util.Arrays.sort(puffs, (p, q) -> Double.compare(p[4], q[4]));   // (far to near)
+        double a = Math.min(0.9, 0.45 + 0.5 * strength);
         for (double[] p : puffs) {
-            double shade = (p[1] - base) / Math.max(1, top);   // 0 at the base, 1 at the top
-            double g = s.thunder() ? 52 + 50 * shade : 96 + 70 * shade;
-            int[] c = {(int) (g * sr), (int) (g * sg), (int) ((g + 8) * sb)};
-            puff(buf, pose, cam, p[0], p[1], p[2], p[3], (int) (255 * a), c);
+            double shade = (p[1] - base) / Math.max(1, top + p[3]);   // 0 at the base, 1 at the top
+            double g = s.thunder() ? 70 + 60 * shade : 120 + 80 * shade;
+            int[] c = {(int) Math.min(255, g * sr), (int) Math.min(255, g * sg), (int) Math.min(255, (g + 10) * sb)};
+            // near the camera a puff fades out (AdventurAgent: from inside the layer they looked like grey shards)
+            double near = Math.max(0, Math.min(1, (-p[4] - p[3] * 0.6) / (p[3] * 1.2)));
+            int variant = (int) (hash(s.id(), 11 * (int) p[5] + 3) * 4) & 3;
+            puff(buf, pose, cam, p[0], p[1], p[2], p[3], (int) (255 * a * near), c, variant, hash(s.id(), 13 * (int) p[5]) > 0.5);
         }
     }
 
-    /** A camera-facing disc: opaque-ish in the middle, fading to nothing at the rim. */
-    static void puff(VertexConsumer buf, PoseStack.Pose pose, Vec3 cam, double x, double y, double z, double size, int alpha, int[] c) {
+    /** A camera-facing textured puff (one of four in the atlas, maybe mirrored), upright. */
+    static void puff(VertexConsumer buf, PoseStack.Pose pose, Vec3 cam, double x, double y, double z, double size, int alpha, int[] c,
+                     int variant, boolean mirror) {
+        if (alpha < 2) return;
         double vx = cam.x - x, vy = cam.y - y, vz = cam.z - z, vl = Math.max(1e-6, Math.sqrt(vx * vx + vy * vy + vz * vz));
         vx /= vl;
         vy /= vl;
         vz /= vl;
-        // right = v x up, normalised (up = (0, 1, 0)); then up' = right x v
         double rx = -vz, rz = vx, rl = Math.hypot(rx, rz);
         if (rl < 1e-4) {
             rx = 1;
@@ -154,22 +181,23 @@ public final class CellRenderer {
         }
         rx /= rl;
         rz /= rl;
-        double ux = -rz * vy, uy = rz * vx - rx * vz, uz = rx * vy;   // right x v with right.y = 0
-        for (int k = 0; k < RIM; k++) {
-            double a0 = 2 * Math.PI * k / RIM, a1 = 2 * Math.PI * (k + 1) / RIM;
-            double c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
-            double i = 0.55;   // the solid core's share of the radius
-            // core wedge
-            quad(buf, pose, cam, x, y, z, alpha, x, y, z, alpha,
-                x + size * i * (rx * c1 + ux * s1), y + size * i * uy * s1, z + size * i * (rz * c1 + uz * s1), alpha,
-                x + size * i * (rx * c0 + ux * s0), y + size * i * uy * s0, z + size * i * (rz * c0 + uz * s0), alpha, c);
-            // soft rim
-            quad(buf, pose, cam,
-                x + size * i * (rx * c0 + ux * s0), y + size * i * uy * s0, z + size * i * (rz * c0 + uz * s0), alpha,
-                x + size * i * (rx * c1 + ux * s1), y + size * i * uy * s1, z + size * i * (rz * c1 + uz * s1), alpha,
-                x + size * (rx * c1 + ux * s1), y + size * uy * s1, z + size * (rz * c1 + uz * s1), 0,
-                x + size * (rx * c0 + ux * s0), y + size * uy * s0, z + size * (rz * c0 + uz * s0), 0, c);
+        double ux = -rz * vy, uy = rz * vx - rx * vz, uz = rx * vy;
+        float u0 = (variant & 1) * 0.5f, v0 = (variant >> 1) * 0.5f, u1 = u0 + 0.5f, v1 = v0 + 0.5f;
+        if (mirror) {
+            float t = u0;
+            u0 = u1;
+            u1 = t;
         }
+        double h = size, w = size;
+        // corners: bottom-left, bottom-right, top-right, top-left (texture v grows downwards)
+        vtx(buf, pose, cam, x - rx * w - ux * h, y - uy * h, z - rz * w - uz * h, u0, v1, c, alpha);
+        vtx(buf, pose, cam, x + rx * w - ux * h, y - uy * h, z + rz * w - uz * h, u1, v1, c, alpha);
+        vtx(buf, pose, cam, x + rx * w + ux * h, y + uy * h, z + rz * w + uz * h, u1, v0, c, alpha);
+        vtx(buf, pose, cam, x - rx * w + ux * h, y + uy * h, z - rz * w + uz * h, u0, v0, c, alpha);
+    }
+
+    static void vtx(VertexConsumer buf, PoseStack.Pose pose, Vec3 cam, double x, double y, double z, float u, float v, int[] c, int a) {
+        buf.addVertex(pose, (float) (x - cam.x), (float) (y - cam.y), (float) (z - cam.z)).setUv(u, v).setColor(c[0], c[1], c[2], a);
     }
 
     static void quad(VertexConsumer buf, PoseStack.Pose pose, Vec3 cam,
