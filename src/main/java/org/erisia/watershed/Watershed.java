@@ -64,6 +64,7 @@ public final class Watershed {
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, Watershed::tick);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> Weather.tick(e.getServer()));
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.server.ServerStoppingEvent.class, e -> Lakes.stop());
         modBus.addListener(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent.class, e ->
             e.registrar("1").optional().playToClient(Weather.Feed.TYPE, Weather.Feed.CODEC, (p, ctx) -> WeatherHooks.feedSink.accept(p)));
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, Watershed::loggedOut);
@@ -88,6 +89,7 @@ public final class Watershed {
                     network.exclusions.size());
                 loadExtraExclusions();
                 Weather.load(dir, e.getServer().overworld().getSeed());
+                Lakes.load(dir, e.getServer().overworld().getSeed());
             } else {
                 LOG.info("Watershed: no network at {}", p);
                 // the world computes its own (step 2a), unless world/watershed/no-compute exists
@@ -151,6 +153,7 @@ public final class Watershed {
             network = Network.load(p);
             loadExtraExclusions();
             Weather.load(dir, compute != null ? compute.level.getSeed() : 0);
+            Lakes.load(dir, compute != null ? compute.level.getSeed() : 0);
             LOG.info("Watershed: computed network: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakeKeys.length,
                 network.exclusions.size());
         } catch (IOException | RuntimeException ex) {
@@ -202,6 +205,7 @@ public final class Watershed {
     static void tick(ServerTickEvent.Post e) {
         if (network == null) return;
         ServerLevel level = e.getServer().overworld();
+        Lakes.tick(e.getServer());
         // auto: the loaded chunks round each player, nearest first (ChunkEvent.Load alone missed them)
         if (auto && queue.isEmpty() && e.getServer().getTickCount() % 10 == 0)
             for (var p : level.players()) {
@@ -219,7 +223,8 @@ public final class Watershed {
             LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
             if (c == null) continue;
             capLakes(level, c, structureBoxes(level, c));
-            drain(level, c);
+            if (Lakes.active()) Lakes.loaded(c);
+            else drain(level, c);
         }
         if (queue.isEmpty()) return;
         for (int i = 0; i < 4 && !queue.isEmpty(); i++) {
@@ -254,6 +259,18 @@ public final class Watershed {
                 src.sendSuccess(() -> Component.literal("Painted " + fn + " chunks."), true);
                 return n;
             })))
+            .then(Commands.literal("lake").executes(c -> {
+                var src = c.getSource();
+                BlockPos at = BlockPos.containing(src.getPosition());
+                String msg = Lakes.describe(src.getServer().overworld(), at.getX(), at.getZ());
+                src.sendSuccess(() -> Component.literal(msg), false);
+                return 1;
+            }).then(Commands.literal("advance").then(Commands.argument("days", IntegerArgumentType.integer(1, 60)).executes(c -> {
+                int d = IntegerArgumentType.getInteger(c, "days");
+                Lakes.offset += d * 20L;
+                c.getSource().sendSuccess(() -> Component.literal("Lakes run " + d + " game days ahead (" + Lakes.offset / 20 + " in all; the rain of those days)."), true);
+                return d;
+            }))))
             .then(Commands.literal("why").executes(c -> {   // (what the painter sees at the caller's column)
                 var src = c.getSource();
                 if (network == null) return 0;
@@ -463,11 +480,13 @@ public final class Watershed {
         boolean lowered = false;
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
-                long lake = network.lakeAt(x, z);
+                int hl = Lakes.lakeAt(x, z);
+                long lake = Lakes.active() ? (hl < 0 ? 0 : Lakes.id(hl)) : network.lakeAt(x, z);
                 if (lake == 0) continue;
                 int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
                 // (an exclusion circle, round a base or a logout spot, too: Baughn saw a wall at one's edge)
-                if (!(inStructure(boxes, x, top, z) || network.excluded(x + 0.5, z + 0.5)) || waterTop(lake, network.lakeLevel(x, z)) <= top) continue;
+                int wt = Lakes.active() ? Lakes.waterTop(hl) : waterTop(lake, network.lakeLevel(x, z));
+                if (!(inStructure(boxes, x, top, z) || network.excluded(x + 0.5, z + 0.5)) || wt <= top) continue;
                 caps.put(lake, top);
                 lowered = true;
                 try {
@@ -478,7 +497,11 @@ public final class Watershed {
                     LOG.warn("Watershed: lake-caps.txt", ex);
                 }
             }
-        if (lowered)
+        if (lowered && Lakes.active()) {
+            for (long k : painted)
+                if (k != c.getPos().pack() && level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)) != null)
+                    Lakes.loaded(level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)));
+        } else if (lowered)
             for (long k : painted) {
                 LevelChunk o = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
                 if (o != null && o != c) drain(level, o);
@@ -542,6 +565,7 @@ public final class Watershed {
                 // not into structures (AdventurAgent: a marsh flooded a desert village's plaza): no water where any
                 // structure has a piece at the ground or just above it
                 if (inStructure(boxes, x, top, z)) continue;
+                if (Lakes.active() && Lakes.lakeAt(x, z) >= 0) continue;   // (the lakes' own: Lakes.syncChunk, below)
                 float lv = network.lakeLevel(x, z);
                 if (!Float.isNaN(lv) && waterTop(network.lakeAt(x, z), lv) <= top && (int) Math.floor(lv) > top) continue;   // (a lowered lake's dry bed)
                 if (!Float.isNaN(lv) && (int) Math.floor(lv) > top) {   // (a dry shore column: the inflowing brook's bed goes on)
@@ -608,6 +632,7 @@ public final class Watershed {
                 changed++;
             }
         if (changed > 0) c.markUnsaved();
+        if (Lakes.active()) Lakes.syncChunk(level, c);
         try {
             Files.createDirectories(dir);
             Files.writeString(dir.resolve("painted.txt"), c.getPos().pack() + "\n", java.nio.file.StandardOpenOption.CREATE,

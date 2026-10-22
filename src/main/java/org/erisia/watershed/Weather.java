@@ -81,21 +81,26 @@ public final class Weather {
             java.util.Arrays.fill(ground, 64);
             for (float[] a : magic == 0x57534332 ? new float[][]{windU, windV, rain, ground} : new float[][]{windU, windV, rain})
                 for (int i = 0; i < a.length; i++) a[i] = in.readFloat();
-            cells = new RainCells(seed, new RainCells.Field() {
-                @Override
-                public double[] wind(double x, double z) {
-                    return new double[]{sample(windU, x, z), sample(windV, x, z)};
-                }
-
-                @Override
-                public double rain(double x, double z) {
-                    return sample(rain, x, z);
-                }
-            });
+            cells = new RainCells(seed, field());
             Watershed.LOG.info("Watershed: rain cells on ({}x{} climate grid)", nc, nc);
         } catch (IOException | RuntimeException ex) {
             Watershed.LOG.error("Watershed: could not load {}", p, ex);
         }
+    }
+
+    /** The climate as the rain cells see it (wind, rain). */
+    static RainCells.Field field() {
+        return new RainCells.Field() {
+            @Override
+            public double[] wind(double x, double z) {
+                return new double[]{sample(windU, x, z), sample(windV, x, z)};
+            }
+
+            @Override
+            public double rain(double x, double z) {
+                return sample(rain, x, z);
+            }
+        };
     }
 
     /** A coarse field at block (x, z), bilinear, edges held. */

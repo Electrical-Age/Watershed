@@ -1,0 +1,314 @@
+package org.erisia.watershed;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import org.erisia.watershed.core.Cells;
+import org.erisia.watershed.core.Hydro;
+import org.erisia.watershed.core.LakeSim;
+import org.erisia.watershed.core.RainCells;
+
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Living lakes (step 4, notes/hydro/STEP4-PLAN.md) on the server: the lakes near players are advanced (LakeSim, on a
+ * worker thread) to the current epoch once a second; when a lake's water top (a whole block, with a 0.3 hysteresis)
+ * changes, its loaded painted chunks are brought to it, and others when they load. Water only goes into air and comes
+ * out of lake columns only; nothing else is replaced (Argon: player builds in a dried bed).
+ */
+public final class Lakes {
+    private Lakes() {
+    }
+
+    static Hydro hy;
+    static LakeSim sim;
+    static RainCells simCells;
+    static ExecutorService worker;
+    static volatile boolean busy;
+    /** Per lake: its stage as last computed (worker), and the water top the world is brought to (main thread). */
+    static volatile double[] stage;
+    static int[] top;
+    /** Per lake: the chunks holding its cells (ChunkPos.pack). */
+    static long[][] chunks;
+    static Path dir;
+    /** Test time: epochs added to the game's (/watershed lake advance). */
+    static long offset;
+    static final double MEAN_LEVEL = RainCells.meanLevel();
+    /** How far round each player lakes are kept current (blocks). */
+    static final int REACH = 192;
+    static final java.util.ArrayDeque<Long> syncQueue = new java.util.ArrayDeque<>();
+    static final Set<Long> syncQueued = new HashSet<>();
+
+    static boolean active() {
+        return hy != null;
+    }
+
+    static void load(Path d, long seed) {
+        stop();
+        dir = d;
+        hy = null;
+        Path p = d.resolve("hydro.bin");
+        if (!Files.exists(p) || Weather.cells == null) return;
+        try {
+            Hydro h = Hydro.load(p);
+            LakeSim s = new LakeSim(h);
+            s.load(d.resolve("lakes-state.dat"));
+            int n = h.lakes.length;
+            double[] st = new double[n];
+            int[] tp = new int[n];
+            for (int i = 0; i < n; i++) {
+                st[i] = s.stage(i);
+                tp[i] = (int) Math.floor(st[i]);
+            }
+            Path tf = d.resolve("lake-tops.dat");
+            if (Files.exists(tf))
+                try (DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(tf)))) {
+                    if (in.readInt() == n) for (int i = 0; i < n; i++) tp[i] = in.readInt();
+                }
+            // the chunks per lake
+            List<Set<Long>> cs = new ArrayList<>();
+            for (int i = 0; i < n; i++) cs.add(new HashSet<>());
+            for (int k = 0; k < h.cellKeys.length; k++) {
+                int cx = (int) (h.cellKeys[k] >> 32), cz = (int) h.cellKeys[k];
+                int bx = cx * Cells.CELL - h.half, bz = cz * Cells.CELL - h.half;
+                cs.get(h.cellLake[k]).add(ChunkPos.pack(bx >> 4, bz >> 4));
+            }
+            long[][] ch = new long[n][];
+            for (int i = 0; i < n; i++) ch[i] = cs.get(i).stream().mapToLong(Long::longValue).toArray();
+            simCells = new RainCells(seed, Weather.field());
+            sim = s;
+            stage = st;
+            top = tp;
+            chunks = ch;
+            hy = h;
+            worker = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "Watershed-lakes");
+                t.setDaemon(true);
+                t.setPriority(Thread.MIN_PRIORITY);
+                return t;
+            });
+            Watershed.LOG.info("Watershed: {} lakes ({} run before)", n, java.util.Arrays.stream(s.epoch).filter(e -> e != Long.MIN_VALUE).count());
+        } catch (IOException | RuntimeException ex) {
+            Watershed.LOG.error("Watershed: could not load the lakes", ex);
+            hy = null;
+        }
+    }
+
+    /** Save and stop the worker (server stopping). */
+    static void stop() {
+        if (worker == null) return;
+        ExecutorService w = worker;
+        worker = null;
+        w.submit(Lakes::saveNow);
+        w.shutdown();
+        try {
+            w.awaitTermination(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    static void saveNow() {
+        try {
+            sim.save(dir.resolve("lakes-state.dat"));
+            int[] tp = top;
+            Path tf = dir.resolve("lake-tops.dat"), tmp = dir.resolve("lake-tops.dat.tmp");
+            try (DataOutputStream o = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(tmp)))) {
+                o.writeInt(tp.length);
+                for (int v : tp) o.writeInt(v);
+            }
+            Files.move(tmp, tf, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException ex) {
+            Watershed.LOG.warn("Watershed: could not save the lakes", ex);
+        }
+    }
+
+    static long epochNow(ServerLevel level) {
+        return Math.floorDiv(level.getGameTime(), LakeSim.EPOCH) + offset;
+    }
+
+    /** The lake over block column (x, z), or -1. */
+    static int lakeAt(int x, int z) {
+        Hydro h = hy;
+        if (h == null) return -1;
+        return h.lakeAtCell(Math.floorDiv(x + h.half, Cells.CELL), Math.floorDiv(z + h.half, Cells.CELL));
+    }
+
+    /** The water top (highest water block) lake L's columns are brought to, capped (structures, exclusions). */
+    static int waterTop(int lake) {
+        Integer cap = Watershed.caps.get(id(lake));
+        return cap == null ? top[lake] : Math.min(top[lake], cap);
+    }
+
+    /** The lake's id for caps (lake-caps.txt): stable per hydro.bin. */
+    static long id(int lake) {
+        return lake | 1L << 61;
+    }
+
+    /** Once a second: advance the lakes near players on the worker; then bring changed tops into the world. */
+    static void tick(MinecraftServer server) {
+        if (hy == null) return;
+        ServerLevel level = server.overworld();
+        // a few chunks' columns synced per tick
+        for (int i = 0; i < 2 && !syncQueue.isEmpty(); i++) {
+            long k = syncQueue.poll();
+            syncQueued.remove(k);
+            LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
+            if (c != null) syncChunk(level, c);
+        }
+        if (server.getTickCount() % 20 != 0 || busy) return;
+        Set<Integer> want = new HashSet<>();
+        for (var p : level.players()) {
+            for (int dx = -REACH; dx <= REACH; dx += 8)
+                for (int dz = -REACH; dz <= REACH; dz += 8) {
+                    int l = lakeAt(p.getBlockX() + dx, p.getBlockZ() + dz);
+                    if (l >= 0) want.add(l);
+                }
+        }
+        if (want.isEmpty()) return;
+        long e = epochNow(level);
+        // stopped lakes (Stasis): their outlet's land, read here on the main thread
+        Set<Integer> stopped = new HashSet<>();
+        for (int l : want) {
+            Hydro.Lake lk = hy.lakes[l];
+            int bx = lk.cx() * Cells.CELL - hy.half, bz = lk.cz() * Cells.CELL - hy.half;
+            if (!StasisCompat.running(level, new BlockPos(bx, (int) lk.spill(), bz))) stopped.add(l);
+        }
+        List<RainCells.Cell> forced = new ArrayList<>(Weather.forced);
+        busy = true;
+        worker.submit(() -> {
+            try {
+                LakeSim.Rain rain = (i, l, ep) -> ratio(l, ep, forced);
+                LakeSim.Stopped stop = (i, l) -> stopped.contains(i);
+                double[] st = stage.clone();
+                for (int l : want) sim.advance(l, e, rain, stop);
+                for (int l : want) st[l] = sim.stage(l);
+                for (int i = 0; i < st.length; i++) if (sim.epoch[i] != Long.MIN_VALUE) st[i] = sim.stage(i);
+                stage = st;
+                if (server.getTickCount() % 1200 < 20) saveNow();
+                server.execute(() -> applyTops(level, st));
+            } catch (Throwable t) {
+                Watershed.LOG.error("Watershed: lake step failed", t);
+            } finally {
+                busy = false;
+            }
+        });
+    }
+
+    /** Rain over a lake's catchment in an epoch, as a multiple of the long-run mean: its quadrature points against the
+     *  rain cells (without the climate factor: that's in its mean inflow already). */
+    static double ratio(Hydro.Lake l, long epoch, List<RainCells.Cell> forced) {
+        long t = epoch * LakeSim.EPOCH + LakeSim.EPOCH / 2;
+        float[] p = l.pts();
+        double cx = p[0], cz = p[1], range = 0;
+        for (int i = 0; i + 2 < p.length; i += 3) range = Math.max(range, Math.hypot(p[i] - cx, p[i + 1] - cz));
+        List<RainCells.Cell> cs = simCells.active(t, cx, cz, range);
+        for (RainCells.Cell c : forced) {
+            double[] q = c.pos(t);
+            if (q != null && Math.hypot(q[0] - cx, q[1] - cz) <= range + c.radius()) cs.add(c);
+        }
+        double sum = 0, wsum = 0;
+        for (int i = 0; i + 2 < p.length; i += 3) {
+            double s = 0;
+            for (RainCells.Cell c : cs) {
+                double[] q = c.pos(t);
+                if (q == null) continue;
+                double d = Math.hypot(q[0] - p[i], q[1] - p[i + 1]);
+                if (d < c.radius()) s += c.level(d, t);
+            }
+            sum += p[i + 2] * s;
+            wsum += p[i + 2];
+        }
+        return wsum > 0 ? sum / wsum / MEAN_LEVEL : 1;
+    }
+
+    /** New tops (with a 0.3 block hysteresis round each step) and their loaded chunks queued. */
+    static void applyTops(ServerLevel level, double[] st) {
+        for (int i = 0; i < st.length; i++) {
+            int cur = top[i], nt = cur;
+            double s = st[i];
+            if (s >= cur + 1.3) nt = (int) Math.floor(s - 0.3);
+            else if (s < cur - 0.3) nt = (int) Math.floor(s + 0.3);
+            if (nt == cur) continue;
+            top[i] = nt;
+            for (long k : chunks[i])
+                if (level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)) != null && Watershed.painted.contains(k)
+                    && syncQueued.add(k)) syncQueue.add(k);
+        }
+    }
+
+    /** A painted chunk that loads: its lake columns to their lakes' tops. */
+    static void loaded(LevelChunk c) {
+        long k = c.getPos().pack();
+        if (hy != null && syncQueued.add(k)) syncQueue.add(k);
+    }
+
+    static boolean waterPlant(BlockState s) {
+        return s.is(Blocks.SEAGRASS) || s.is(Blocks.TALL_SEAGRASS) || s.is(Blocks.KELP) || s.is(Blocks.KELP_PLANT);
+    }
+
+    /** Each lake column in the chunk to its lake's top: water above it out (and water plants and ice), air below it
+     *  down to the bed filled; nothing else touched. Excluded columns and structures are left alone. */
+    static void syncChunk(ServerLevel level, LevelChunk c) {
+        int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
+        List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = Watershed.structureBoxes(level, c);
+        BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+        BlockState water = Blocks.WATER.defaultBlockState(), air = Blocks.AIR.defaultBlockState();
+        int changed = 0;
+        for (int x = x0; x < x0 + 16; x++)
+            for (int z = z0; z < z0 + 16; z++) {
+                int l = lakeAt(x, z);
+                if (l < 0 || Watershed.network.excluded(x + 0.5, z + 0.5)) continue;
+                Hydro.Lake lk = hy.lakes[l];
+                int t = waterTop(l), ceil = (int) Math.floor(lk.spill()) + 1, bed = (int) Math.floor(lk.bed()) - 2;
+                if (Watershed.inStructure(boxes, x, t, z)) continue;
+                for (int y = Math.max(t + 1, bed); y <= ceil; y++) {
+                    BlockState s = level.getBlockState(p.set(x, y, z));
+                    if (s.is(Blocks.WATER) && s.getFluidState().isSource() || waterPlant(s) || s.is(Blocks.ICE) && y == t + 1) {
+                        level.setBlock(p, air, 2 | 16);
+                        changed++;
+                    }
+                }
+                for (int y = t; y > bed; y--) {
+                    BlockState s = level.getBlockState(p.set(x, y, z));
+                    // air, and land plants and the like (flooded: they go silently, Argon), but never anything built
+                    if (s.isAir() || s.getFluidState().isEmpty() && Watershed.clearable(s) && !s.hasBlockEntity()) {
+                        level.setBlock(p, water, 2 | 16);
+                        changed++;
+                    } else if (!(s.is(Blocks.WATER) || waterPlant(s) || s.is(Blocks.ICE))) break;
+                }
+            }
+        if (changed > 0) c.markUnsaved();
+    }
+
+    /** /watershed lake: the lake under the caller. */
+    static String describe(ServerLevel level, int x, int z) {
+        if (hy == null) return "No lakes (no hydro.bin).";
+        int l = lakeAt(x, z);
+        if (l < 0) return "No lake here.";
+        Hydro.Lake lk = hy.lakes[l];
+        double s = stage[l];
+        double v = lk.volume(s), vs = lk.spillVolume();
+        return String.format("Lake %d: stage %.2f (top %d, applied %d), bed %.1f, spill %.1f, equilibrium %.2f; storage %.0f of %.0f m³ (%.0f%%); "
+                + "area %.0f m²; mean inflow %.4f m³/s (local %.4f), evaporation %.5f m³/s now; drains to %s; epoch %s (now %d)",
+            l, s, (int) Math.floor(s), waterTop(l), lk.bed(), lk.spill(), hy.eqStage[l], v, vs, 100 * v / Math.max(1, vs), lk.areaAt(s),
+            hy.meanIn[l], lk.qLocal(), lk.evaporation(s), lk.down() < 0 ? "the sea" : "lake " + lk.down(),
+            sim.epoch[l] == Long.MIN_VALUE ? "never run" : String.valueOf(sim.epoch[l]), epochNow(level));
+    }
+}
