@@ -149,6 +149,9 @@ final class Compute implements Runnable {
                 Watershed.LOG.info("Watershed compute: {}", m);
             });
             Weather.save(dir.resolve("climate.bin"), r.climate(), half);
+            // the lakes as a water balance (step 4): outlets, beds, stage tables, catchments, equilibrium
+            org.erisia.watershed.core.Hydro.build(cells.n, half, r.prep().height, r.routing(), r.basins(), r.climate().runoff,
+                r.climate().rain, r.climate().evap, r.climate().nc).save(dir.resolve("hydro.bin"));
             // rift debris and other floaters: block heights held to 8 above the cell's routing height
             float[] hc = r.prep().height;
             int n = cells.n;
