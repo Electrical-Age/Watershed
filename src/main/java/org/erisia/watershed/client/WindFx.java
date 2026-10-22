@@ -21,7 +21,8 @@ public final class WindFx {
     }
 
     static double gust(double x, double z, double t) {
-        return 0.75 + 0.35 * Math.sin(t / 37.0 + x / 90.0) * Math.sin(t / 23.0 - z / 70.0) + 0.15 * Math.sin(t / 6.1 + (x + z) / 25.0);
+        // (mean 1: the map's wind is the mean, gusts go a third above and below it)
+        return 1.0 + 0.3 * Math.sin(t / 37.0 + x / 90.0) * Math.sin(t / 23.0 - z / 70.0) + 0.12 * Math.sin(t / 6.1 + (x + z) / 25.0);
     }
 
     /** Wind (blocks per tick) at (x, z) now: the feed's wind at the player (smooth over hundreds of blocks) with gusts,
@@ -66,7 +67,7 @@ public final class WindFx {
         var mc = Minecraft.getInstance();
         if (mc.level != null) {   // (gentle breathing with the gusts, not on and off)
             var cam = mc.gameRenderer.mainCamera().position();
-            s *= (float) Math.min(1, 0.8 + 0.25 * gust(cam.x, cam.z, mc.level.getGameTime() + e.getPartialTick()));
+            s *= (float) Math.min(1, 0.55 + 0.4 * gust(cam.x, cam.z, mc.level.getGameTime() + e.getPartialTick()));
         }
         // all the fog distances close in (AdventurAgent: the environmental ones alone left land visible 60+ blocks off)
         var d = e.getFogData();
@@ -124,8 +125,8 @@ public final class WindFx {
         double above = cam.y - mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, cp.getX(), cp.getZ());
         double low = Math.max(0, Math.min(1, (60 - above) / 30));
         // (from the wind averaged over ~10 s: AdventurAgent saw it pulse clear and sandy with each gust)
-        steady += (speed - steady) * 0.005;
-        float stormTarget = dryHere ? (float) (Math.max(0, Math.min(1, (steady - 9) / 5)) * outdoors * low) : 0;
+        steady += (speed - steady) * (steady == 0 ? 1 : 0.005);   // (starts at the wind of the moment)
+        float stormTarget = dryHere ? (float) (Math.max(0, Math.min(1, (steady - 8.5) / 4)) * outdoors * low) : 0;
         storm += Math.max(-0.005f, Math.min(0.005f, stormTarget - storm));
         // the bits: a few a tick, more in strong wind; spawned upwind so they cross the view
         if (outdoors <= 0 || speed < 3) return;
