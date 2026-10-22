@@ -149,9 +149,6 @@ final class Compute implements Runnable {
                 Watershed.LOG.info("Watershed compute: {}", m);
             });
             Weather.save(dir.resolve("climate.bin"), r.climate(), half);
-            // the lakes as a water balance (step 4): outlets, beds, stage tables, catchments, equilibrium
-            org.erisia.watershed.core.Hydro.build(cells.n, half, r.prep().height, r.routing(), r.basins(), r.climate().runoff,
-                r.climate().rain, r.climate().evap, r.climate().nc).save(dir.resolve("hydro.bin"));
             // rift debris and other floaters: block heights held to 8 above the cell's routing height
             float[] hc = r.prep().height;
             int n = cells.n;
@@ -162,6 +159,9 @@ final class Compute implements Runnable {
                     float c = hc[(z / Cells.CELL) * n + x / Cells.CELL];
                     if (!Float.isNaN(c) && v > (int) (c + 8)) bh.set(x, z, (short) (int) (c + 8));
                 }
+            // the lakes as a water balance (step 4): outlets, beds, stage tables (from the block columns), catchments
+            org.erisia.watershed.core.Hydro.build(cells.n, half, r.prep().height, r.routing(), r.basins(), r.climate().runoff,
+                r.climate().rain, r.climate().evap, r.climate().nc, bh::get).save(dir.resolve("hydro.bin"));
             phase = Phase.TRACE;
             NetCells net = r.net();
             List<float[]> segs = trace(net, bh, n);

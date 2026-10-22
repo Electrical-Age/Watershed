@@ -207,8 +207,24 @@ public final class Hydro {
      * From the routing and basins: lakes (the basins Basins.lake() calls lakes), their beds, spills, outlets, local
      * catchments and evaporation. climateRain, climateEvap: the coarse fields (mm/year), nc x nc of Climate.F cells.
      */
+    /** Block-column ground heights (the first air above the ground, as MOTION_BLOCKING_NO_LEAVES), by block index from
+     *  the domain's corner; Short.MIN_VALUE where unknown. */
+    public interface Columns {
+        int get(int bx, int bz);
+    }
+
     public static Hydro build(int n, int half, float[] h, Routing r, Basins b, float[] runoff, double[] climateRain,
                               double[] climateEvap, int nc) {
+        return build(n, half, h, r, b, runoff, climateRain, climateEvap, nc, null);
+    }
+
+    /**
+     * ... with the block columns (cols), the stage tables count real columns, 1 m² each, wet from the first air above
+     * their ground up (AdventurAgent: from the cells' smoothed lowest heights the area came out ~3x the water's blocks,
+     * and the bed 1.5 blocks too low).
+     */
+    public static Hydro build(int n, int half, float[] h, Routing r, Basins b, float[] runoff, double[] climateRain,
+                              double[] climateEvap, int nc, Columns cols) {
         int nn = n * n;
         int[] idx = new int[b.count + 1];
         Arrays.fill(idx, -1);
@@ -273,7 +289,22 @@ public final class Hydro {
             down[L] = d < 0 ? -1 : sink[d];
             if (down[L] == L) down[L] = -1;
         }
-        // stage tables
+        // stage tables: from the block columns if given (1 m² each), else the cells (16 m² each)
+        if (cols != null) {
+            Arrays.fill(bed, Float.MAX_VALUE);
+            for (int i = 0; i < nn; i++) {
+                int lab = b.label[i];
+                if (lab <= 0 || idx[lab] < 0) continue;
+                int L = idx[lab], cx = i % n, cz = i / n;
+                for (int dz = 0; dz < Cells.CELL; dz++)
+                    for (int dx = 0; dx < Cells.CELL; dx++) {
+                        int v = cols.get(cx * Cells.CELL + dx, cz * Cells.CELL + dz);
+                        if (v != Short.MIN_VALUE && v < bed[L]) bed[L] = v;
+                    }
+                if (bed[L] == Float.MAX_VALUE) bed[L] = h[i];
+            }
+            for (int L = 0; L < nl; L++) bed[L] = Math.min(bed[L], spill[L] - STEP);
+        }
         List<float[]> areas = new ArrayList<>();
         int[][] hist = new int[nl][];
         for (int L = 0; L < nl; L++) hist[L] = new int[Math.max(2, (int) Math.ceil((spill[L] - bed[L]) / STEP) + 1)];
@@ -281,16 +312,27 @@ public final class Hydro {
             int lab = b.label[i];
             if (lab <= 0 || idx[lab] < 0) continue;
             int L = idx[lab];
-            int k = (int) Math.ceil((h[i] - bed[L]) / STEP);   // (the cell is wet from stage bed + k STEP up)
-            k = Math.max(0, Math.min(hist[L].length - 1, k));
-            hist[L][k]++;
+            if (cols == null) {
+                int k = (int) Math.ceil((h[i] - bed[L]) / STEP);   // (the cell is wet from stage bed + k STEP up)
+                hist[L][Math.max(0, Math.min(hist[L].length - 1, k))] += (int) CELL_AREA;
+                continue;
+            }
+            int cx = i % n, cz = i / n;
+            for (int dz = 0; dz < Cells.CELL; dz++)
+                for (int dx = 0; dx < Cells.CELL; dx++) {
+                    int v = cols.get(cx * Cells.CELL + dx, cz * Cells.CELL + dz);
+                    double g = v == Short.MIN_VALUE ? h[i] : v;
+                    if (g >= spill[L] + STEP) continue;   // (above the spill: never wet)
+                    int k = (int) Math.ceil((g - bed[L]) / STEP);
+                    hist[L][Math.max(0, Math.min(hist[L].length - 1, k))]++;
+                }
         }
         for (int L = 0; L < nl; L++) {
             float[] a = new float[hist[L].length];
             int acc = 0;
             for (int k = 0; k < a.length; k++) {
                 acc += hist[L][k];
-                a[k] = (float) (acc * CELL_AREA);
+                a[k] = (float) Math.max(1, acc);
             }
             areas.add(a);
         }
