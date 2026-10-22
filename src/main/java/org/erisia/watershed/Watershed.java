@@ -446,7 +446,7 @@ public final class Watershed {
     }
 
     /**
-     * A lake over a structure's ground drops to that ground, here and in every loaded chunk already painted (Baughn: a
+     * A lake over a structure's (or an exclusion circle's) ground drops to that ground, here and in every loaded chunk already painted (Baughn: a
      * valley village stood among sheer water walls). Runs as a chunk is painted, and again whenever a painted chunk loads.
      */
     static void capLakes(ServerLevel level, LevelChunk c, List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes) {
@@ -455,9 +455,10 @@ public final class Watershed {
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
                 long lake = network.lakeAt(x, z);
-                if (lake == 0 || network.excluded(x + 0.5, z + 0.5)) continue;
+                if (lake == 0) continue;
                 int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
-                if (!inStructure(boxes, x, top, z) || waterTop(lake, network.lakeLevel(x, z)) <= top) continue;
+                // (an exclusion circle, round a base or a logout spot, too: Baughn saw a wall at one's edge)
+                if (!(inStructure(boxes, x, top, z) || network.excluded(x + 0.5, z + 0.5)) || waterTop(lake, network.lakeLevel(x, z)) <= top) continue;
                 caps.put(lake, top);
                 lowered = true;
                 try {
@@ -493,11 +494,15 @@ public final class Watershed {
     /** A painted chunk's lake water above its lake's (new) cap goes (sources only: what the painter put there). */
     static void drain(ServerLevel level, LevelChunk c) {
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ(), n = 0;
+        List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = null;
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
                 long lake = network.lakeAt(x, z);
                 Integer cap = lake == 0 ? null : caps.get(lake);
-                if (cap == null) continue;
+                if (cap == null || network.excluded(x + 0.5, z + 0.5)) continue;   // (never painted: a base's own water stays)
+                if (boxes == null) boxes = structureBoxes(level, c);
+                int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
+                if (inStructure(boxes, x, top, z)) continue;   // (nor a structure's: its well stays)
                 int to = (int) Math.floor(network.lakeLevel(x, z));
                 for (int y = to; y > cap; y--) {
                     BlockPos p = new BlockPos(x, y, z);
