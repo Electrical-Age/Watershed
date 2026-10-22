@@ -62,7 +62,7 @@ public final class RoofRain {
                 want = material(mc.level.getBlockState(tp));
                 int d = top - eye, floors = 0;
                 for (int y = eye + 1; y < top && floors < 4; y++) { BlockPos fp = new BlockPos(x, y, z); if (mc.level.getBlockState(fp).isCollisionShapeFullBlock(mc.level, fp)) floors++; }
-                vol = (float) (level * 0.9 / (1 + d / 6.0) * Math.pow(0.45, floors));
+                vol = (float) (level * 0.9 / (1 + Math.max(0, d - 2) / 6.0) * Math.pow(0.45, floors));   // (a low roof at full volume: Baughn, it sounded far away in a cottage)
                 pitch = (float) Math.max(0.6, 1.0 - 0.015 * d - 0.08 * floors);
             }
         }
