@@ -156,7 +156,10 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             // how far it falls: down past the open blocks to whatever stops it (Baughn: over a taller step the sheet
             // hung in mid-air, a waterfall out of the wall)
             float drop = 1 - WATER + 1;
-            for (int j = 1; j <= 24; j++) {
+            // (only within the section below: the mesher's region holds just the neighbouring sections; reading further
+            // crashed Baughn's client)
+            int jmax = Math.min(24, np.getY() - (((pos.getY() >> 4) - 1) << 4));
+            for (int j = 1; j <= jmax; j++) {
                 BlockState b = level.getBlockState(np.below(j));
                 if (!b.isSolidRender() && b.getFluidState().isEmpty() && !(b.getBlock() instanceof org.erisia.watershed.StreamBedBlock)) continue;
                 float surface = b.getBlock() instanceof org.erisia.watershed.StreamBedBlock ? WATER - j : !b.getFluidState().isEmpty() ? 1 - j - 0.1f : 1 - j;
