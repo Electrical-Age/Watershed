@@ -76,7 +76,7 @@ public final class Lakes {
             int[] tp = new int[n];
             for (int i = 0; i < n; i++) {
                 st[i] = s.stage(i);
-                tp[i] = topOf(st[i]);
+                tp[i] = topOf(st[i], h.lakes[i].spill());
             }
             Path of = d.resolve("lake-offset.txt");
             offset = Files.exists(of) ? Long.parseLong(Files.readString(of).trim()) : 0;
@@ -260,20 +260,23 @@ public final class Lakes {
         return wsum > 0 ? sum / wsum / MEAN_LEVEL : 1;
     }
 
-    /** The highest water block at stage s: stages are in the heights' units (a ground block's y), so water stands in
-     *  blocks y <= s, as the painter always did; the stage tables count a column wet from a block above its ground
-     *  (AdventurAgent found the tables a block low). */
-    static int topOf(double s) {
-        return (int) Math.floor(s);
+    /**
+     * The highest water block at stage s (stages in the heights' units: a ground block's y, water in blocks y <= s):
+     * block y holds water once the stage is half way up it (AdventurAgent: with floor, a 1 m³ lake showed a full
+     * layer), except at the spill, where a full lake reaches its rim.
+     */
+    static int topOf(double s, double spill) {
+        return s >= spill - 0.1 ? (int) Math.floor(s) : (int) Math.floor(s - 0.5);
     }
 
     /** New tops (with a 0.3 block hysteresis round each step) and their loaded chunks queued. */
     static void applyTops(ServerLevel level, double[] st) {
         for (int i = 0; i < st.length; i++) {
             int cur = top[i], nt = cur;
-            double s = st[i];
-            if (s >= cur + 1.3) nt = (int) Math.floor(s - 0.3);
-            else if (s < cur - 0.3) nt = (int) Math.floor(s + 0.3);
+            double s = st[i], sp = hy.lakes[i].spill();
+            int want = topOf(s, sp);
+            if (want > cur && topOf(s - 0.3, sp) > cur) nt = topOf(s - 0.3, sp);
+            else if (want < cur && topOf(s + 0.3, sp) < cur) nt = topOf(s + 0.3, sp);
             if (nt == cur) continue;
             top[i] = nt;
             for (long k : chunks[i])
@@ -356,7 +359,7 @@ public final class Lakes {
         double v = lk.volume(s), vs = lk.spillVolume();
         return String.format("Lake %d: stage %.2f (top %d, applied %d), bed %.1f, spill %.1f, equilibrium %.2f; storage %.0f of %.0f m³ (%.0f%%); "
                 + "area %.0f m²; mean inflow %.4f m³/s (local %.4f), evaporation %.5f m³/s now; drains to %s; epoch %s (now %d)",
-            l, s, topOf(s), waterTop(l), lk.bed(), lk.spill(), hy.eqStage[l], v, vs, 100 * v / Math.max(1, vs), lk.areaAt(s),
+            l, s, topOf(s, lk.spill()), waterTop(l), lk.bed(), lk.spill(), hy.eqStage[l], v, vs, 100 * v / Math.max(1, vs), lk.areaAt(s),
             hy.meanIn[l], lk.qLocal(), lk.evaporation(s), lk.down() < 0 ? "the sea" : "lake " + lk.down(),
             sim.epoch[l] == Long.MIN_VALUE ? "never run" : String.valueOf(sim.epoch[l]), epochNow(level));
     }
