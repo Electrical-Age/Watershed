@@ -219,6 +219,10 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         q.reset().setFrom(src);
         q.setCubeFace(d, Math.min(xa, xb), lo, Math.min(za, zb), Math.max(xa, xb), 1, Math.max(za, zb));
         q.bakeUvsFromPosition();
+        // from the texture's middle rows, not its top: a grass side's top rows are its green fringe, which lined every
+        // groove in grass with bright lime (AdventurAgent)
+        float dv = q.sprite().getV(0.5f) - q.sprite().getV(0f);
+        for (int i = 0; i < 4; i++) q.setUv(i, q.u(i), q.v(i) + dv);
         q.setTintIndex(-1);   // (a grass block's side has no tint; its top's tint would turn the dirt green)
         q.setAmbientOcclusion(false);   // (AdventurAgent: AO made the 2-pixel walls near black)
         q.setShadeOverride(Direction.UP);   // (and the faces turned from the light stayed a dark sawtooth: shade them as tops)
