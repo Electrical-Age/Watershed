@@ -107,14 +107,22 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         List<BlockStateModelPart> hp = new ArrayList<>();
         net.minecraft.client.Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(host).collectParts(level, pos, host, random, hp);
         BakedQuad[] face = new BakedQuad[6];
+        // per side the host's first quad; on the sides an untinted one if there is (a grass block's sides are dirt plus a
+        // tinted overlay: drawn alone, the overlay made bright lime strips along the grooves, AdventurAgent)
         for (Direction d : Direction.values())
             for (BlockStateModelPart p : hp) {
                 var qs = p.getQuads(d);
                 if (qs.isEmpty()) qs = p.getQuads(null);
-                if (!qs.isEmpty()) {
-                    face[d.get3DDataValue()] = qs.get(0);
-                    break;
-                }
+                if (qs.isEmpty()) continue;
+                BakedQuad pick = qs.get(0);
+                if (d.getAxis().isHorizontal())
+                    for (BakedQuad bq : qs)
+                        if (!bq.materialInfo().isTinted()) {
+                            pick = bq;
+                            break;
+                        }
+                face[d.get3DDataValue()] = pick;
+                break;
             }
         boolean[] m = pieces == null ? new boolean[18 * 18] : mask(pieces);
         // the water: as wide as the flow (Baughn: beds sized for the p99 flow, usually running below their banks)
@@ -178,8 +186,12 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         }
         // the groove's walls: where a groove pixel meets ground, a wall in the ground's side texture; on the block's edge
         // only where the neighbour isn't a full block (its own face is there: both drawn z-fought, Baughn), inset a hair
+        // (a neighbouring bed closes it with its own side, which our inset wall z-fought: AdventurAgent's black teeth)
         boolean[] solid = new boolean[4];
-        for (Direction d : Direction.Plane.HORIZONTAL) solid[d.get2DDataValue()] = level.getBlockState(pos.relative(d)).isSolidRender();
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockState ns = level.getBlockState(pos.relative(d));
+            solid[d.get2DDataValue()] = ns.isSolidRender() || ns.getBlock() instanceof org.erisia.watershed.StreamBedBlock;
+        }
         if (side != null)
             for (int px = 0; px < 16; px++)
                 for (int pz = 0; pz < 16; pz++) {
