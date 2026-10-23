@@ -21,6 +21,20 @@ import java.util.List;
 public class StreamBedEntity extends BlockEntity {
     public static final ModelProperty<BlockState> HOST = new ModelProperty<>();
     public static final ModelProperty<float[]> PIECES = new ModelProperty<>();
+    /** The streams' wetness here (mean 1), in steps of 25 %, client side: how wide the water runs in the groove. */
+    public static final ModelProperty<Float> WET = new ModelProperty<>();
+    /** Client: the stream beds loaded, for the wetness's re-mesh (WeatherHooks). */
+    public static final java.util.Set<StreamBedEntity> CLIENT = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+    /** Client: the wetness step the model was last built with. */
+    public int wetStep = Integer.MIN_VALUE;
+
+    public static int wetStep(double w) {
+        return (int) Math.round(Math.log(Math.max(0.01, w)) / Math.log(1.25));
+    }
+
+    public static float wetOf(int step) {
+        return (float) Math.pow(1.25, step);
+    }
 
     @Nullable BlockState host;
     float[] pieces = new float[0];
@@ -37,7 +51,9 @@ public class StreamBedEntity extends BlockEntity {
 
     @Override
     public ModelData getModelData() {
-        return ModelData.builder().with(HOST, host).with(PIECES, pieces).build();
+        var b = ModelData.builder().with(HOST, host).with(PIECES, pieces);
+        if (wetStep != Integer.MIN_VALUE) b.with(WET, wetOf(wetStep));
+        return b.build();
     }
 
     @Override
@@ -57,6 +73,7 @@ public class StreamBedEntity extends BlockEntity {
         pieces = new float[l.size()];
         for (int i = 0; i < pieces.length; i++) pieces[i] = l.get(i);
         if (level != null && level.isClientSide()) {
+            CLIENT.add(this);
             requestModelDataUpdate();
             level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_IMMEDIATE);
         }

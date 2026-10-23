@@ -66,7 +66,7 @@ public final class Watershed {
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> Weather.tick(e.getServer()));
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.server.ServerStoppingEvent.class, e -> Lakes.stop());
         modBus.addListener(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent.class, e ->
-            e.registrar("1").optional().playToClient(Weather.Feed.TYPE, Weather.Feed.CODEC, (p, ctx) -> WeatherHooks.feedSink.accept(p)));
+            e.registrar("2").optional().playToClient(Weather.Feed.TYPE, Weather.Feed.CODEC, (p, ctx) -> WeatherHooks.feedSink.accept(p)));
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, Watershed::loggedOut);
         // EA's wind turbine and wind sensor read the wind here (Baughn): the speed (m/s) in the overworld, NaN elsewhere
         modBus.addListener(net.neoforged.fml.event.lifecycle.InterModEnqueueEvent.class, e -> {

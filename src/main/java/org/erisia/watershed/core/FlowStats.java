@@ -13,6 +13,28 @@ public final class FlowStats {
     /** Catchment sizes (m²) the factor is measured at; between them it's interpolated in log area. */
     public static final double[] AREAS = {16, 160, 1600, 16000, 160000, 1.6e6, 1.6e7, 1.6e8};
     public final double[] p99 = new double[AREAS.length];
+    /** Measured on the lab world's climate (FlowStatsProbe, 2026-10-23): what the client uses for every world for now. */
+    public static final FlowStats MEASURED = new FlowStats(new double[]{27.65, 27.61, 27.24, 22.79, 11.36, 4.86, 3.45, 3.45});
+    /** Mean runoff per m² (m³/s, at the streams' pace: ~0.4 m/year x the rain magnifier): a stream's catchment from its
+     *  mean flow. */
+    public static final double RUNOFF = 0.4 * Hydro.MAGNIFY / Hydro.GAME_YEAR_S;
+
+    public FlowStats() {
+    }
+
+    FlowStats(double[] p) {
+        System.arraycopy(p, 0, p99, 0, p.length);
+    }
+
+    /**
+     * How wide a stream's water runs in its bed (0..1 of the bed) when its catchment's wetness is w (mean 1): the bed
+     * is sized for the bed's flow at its p99 (Baughn), width goes as sqrt(flow). bedWidth in blocks; the bed's flow
+     * from it as the painter's 2.5 sqrt(q).
+     */
+    public static double waterWidth(double bedWidth, double w) {
+        double q = Math.pow(bedWidth / 2.5, 2), f = MEASURED.factor(q / RUNOFF);
+        return Math.sqrt(Math.max(0, Math.min(1, w / f)));
+    }
 
     /** The reservoir lag (game seconds) of a catchment of area a (m²): as Hydro's, at the streams' pace. */
     public static double tau(double a) {

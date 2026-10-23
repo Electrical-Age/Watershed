@@ -27,6 +27,7 @@ public final class ClientWeather {
             tick();
             WindFx.tick();
             RoofRain.tick();
+            streams();
         });
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent.class, CellRenderer::submit);
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ViewportEvent.RenderFog.class, WindFx::fog);
@@ -61,6 +62,44 @@ public final class ClientWeather {
         Weather.Feed f = feed;
         return f != null && mc.level != null && mc.level.dimension() == net.minecraft.world.level.Level.OVERWORLD
             && mc.level.getGameTime() - receivedAt < 100;
+    }
+
+    /** Once a second: stream beds whose wetness step changed get rebuilt (their water widens or narrows). */
+    static void streams() {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.level == null || mc.level.getGameTime() % 20 != 0) return;
+        java.util.List<org.erisia.watershed.StreamBedEntity> list;
+        synchronized (org.erisia.watershed.StreamBedEntity.CLIENT) {
+            list = new java.util.ArrayList<>(org.erisia.watershed.StreamBedEntity.CLIENT);
+        }
+        int n = 0;
+        for (var be : list) {
+            if (be.isRemoved() || be.getLevel() != mc.level) {
+                org.erisia.watershed.StreamBedEntity.CLIENT.remove(be);
+                continue;
+            }
+            var p = be.getBlockPos();
+            int step = org.erisia.watershed.StreamBedEntity.wetStep(wetAt(p.getX() + 0.5, p.getZ() + 0.5));
+            if (step == be.wetStep) continue;
+            be.wetStep = step;
+            be.requestModelDataUpdate();
+            mc.level.sendBlockUpdated(p, be.getBlockState(), be.getBlockState(), net.minecraft.world.level.block.Block.UPDATE_IMMEDIATE);
+            if (++n >= 256) break;   // (the rest next second)
+        }
+    }
+
+    /** The streams' wetness at block (x, z) (mean 1), from the feed's grid, bilinear; 1 without a feed. */
+    public static double wetAt(double x, double z) {
+        Weather.Feed f = feed;
+        if (f == null || f.wet() == null || f.wet().length < 5) return 1;
+        float[] w = f.wet();
+        int n = (int) w[3];
+        double fx = (x - w[0]) / w[2], fz = (z - w[1]) / w[2];
+        fx = Math.max(0, Math.min(n - 1, fx));
+        fz = Math.max(0, Math.min(n - 1, fz));
+        int x0 = (int) Math.min(n - 2, Math.floor(fx)), z0 = (int) Math.min(n - 2, Math.floor(fz));
+        double u = fx - x0, v = fz - z0;
+        return (w[4 + z0 * n + x0] * (1 - u) + w[4 + z0 * n + x0 + 1] * u) * (1 - v) + (w[4 + (z0 + 1) * n + x0] * (1 - u) + w[4 + (z0 + 1) * n + x0 + 1] * u) * v;
     }
 
     /** The level at block (x, z) now: the cells, moved on since the feed, x the climate factor. */

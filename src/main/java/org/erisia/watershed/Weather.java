@@ -154,6 +154,46 @@ public final class Weather {
         return new double[]{u, v};
     }
 
+    /** Per player: the last wetness grid sent (ox, oz, step, n, then n x n values). */
+    static final java.util.Map<java.util.UUID, float[]> wet = new java.util.HashMap<>();
+    public static final int WET_N = 5, WET_STEP = 192;
+    /** The streams' wetness: rain over the last half hour or so (a 10-minute lag, game minutes back), as a multiple of
+     *  the long-run mean, with a baseflow: 0.3 + 0.7 x the smoothed rain. Mean 1. */
+    public static final double WET_TAU = 600, WET_BASE = 0.3;
+
+    static float[] wetGrid(ServerLevel level, double px, double pz, long t) {
+        int n = WET_N, st = WET_STEP;
+        int ox = (int) Math.floor(px / st) * st - (n / 2) * st, oz = (int) Math.floor(pz / st) * st - (n / 2) * st;
+        float[] out = new float[4 + n * n];
+        out[0] = ox;
+        out[1] = oz;
+        out[2] = st;
+        out[3] = n;
+        double d = Math.exp(-60 / WET_TAU), mean = RainCells.meanLevel();
+        int K = 30;
+        for (int j = 0; j < n; j++)
+            for (int i = 0; i < n; i++) {
+                double x = ox + i * st, z = oz + j * st, acc = 0, wsum = 0;
+                for (int k = 0; k < K; k++) {
+                    long tk = t - k * 1200L;
+                    double l = 0;
+                    for (RainCells.Cell c : near(tk, x, z, 96)) {
+                        for (double[] q : new double[][]{{x, z}, {x + 64, z}, {x - 64, z}, {x, z + 64}, {x, z - 64}}) {
+                            double[] pos = c.pos(tk);
+                            if (pos == null) continue;
+                            double dd = Math.hypot(pos[0] - q[0], pos[1] - q[1]);
+                            if (dd < c.radius()) l += c.level(dd, tk) / 5;
+                        }
+                    }
+                    double wk = Math.pow(d, k);
+                    acc += wk * l / mean;
+                    wsum += wk;
+                }
+                out[4 + j * n + i] = (float) (WET_BASE + (1 - WET_BASE) * acc / wsum);
+            }
+        return out;
+    }
+
     /** The rain level at (x, z) now (cells x climate factor). */
     public static double levelAt(ServerLevel level, double x, double z) {
         if (cells == null) return 0;
@@ -304,7 +344,13 @@ public final class Weather {
                 data[k++] = (float) sample(ground, pos[0], pos[1]);
             }
             double[] w = {sample(windU, p.getX(), p.getZ()), sample(windV, p.getX(), p.getZ())};
-            Feed f = new Feed(t, (float) cells.climate(p.getX(), p.getZ()), (float) w[0], (float) w[1], data);
+            // the streams' wetness round the player, every 10 s (world-aligned, so it doesn't jump as you walk)
+            float[] wg = wet.get(p.getUUID());
+            if (wg == null || server.getTickCount() % 200 == 0) {
+                wg = wetGrid(level, p.getX(), p.getZ(), t);
+                wet.put(p.getUUID(), wg);
+            }
+            Feed f = new Feed(t, (float) cells.climate(p.getX(), p.getZ()), (float) w[0], (float) w[1], data, wg);
             if (p.connection != null && p.connection.hasChannel(f)) PacketDistributor.sendToPlayer(p, f);
         }
     }
@@ -312,7 +358,7 @@ public final class Weather {
     /** What a client needs for local weather: cells (PER floats each: x, z, vx, vz per tick, radius, peak, thunder,
      *  life, age, id bits, mean ground height under it), the climate factor and the wind (m/s) at the player, at game
      *  time t. */
-    public record Feed(long time, float climate, float windU, float windV, float[] cells) implements CustomPacketPayload {
+    public record Feed(long time, float climate, float windU, float windV, float[] cells, float[] wet) implements CustomPacketPayload {
         public static final int PER = 11;
         public static final Type<Feed> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Watershed.MODID, "weather"));
         public static final StreamCodec<ByteBuf, Feed> CODEC = StreamCodec.of((buf, f) -> {
@@ -322,6 +368,8 @@ public final class Weather {
             buf.writeFloat(f.windV);
             buf.writeInt(f.cells.length);
             for (float v : f.cells) buf.writeFloat(v);
+            buf.writeInt(f.wet.length);
+            for (float v : f.wet) buf.writeFloat(v);
         }, buf -> {
             long t = buf.readLong();
             float c = buf.readFloat(), u = buf.readFloat(), v = buf.readFloat();
@@ -329,7 +377,11 @@ public final class Weather {
             if (n < 0 || n > PER * 4096) throw new IllegalArgumentException("weather feed too long: " + n);
             float[] a = new float[n];
             for (int i = 0; i < n; i++) a[i] = buf.readFloat();
-            return new Feed(t, c, u, v, a);
+            int nw = buf.readInt();
+            if (nw < 0 || nw > 4 + 64 * 64) throw new IllegalArgumentException("wetness grid too big: " + nw);
+            float[] w = new float[nw];
+            for (int i = 0; i < nw; i++) w[i] = buf.readFloat();
+            return new Feed(t, c, u, v, a, w);
         });
 
         @Override

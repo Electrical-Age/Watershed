@@ -104,6 +104,19 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 }
             }
         boolean[] m = pieces == null ? new boolean[18 * 18] : mask(pieces);
+        // the water: as wide as the flow (Baughn: beds sized for the p99 flow, usually running below their banks)
+        Float wet = data.get(StreamBedEntity.WET);
+        boolean[] wm = m;
+        if (pieces != null && wet != null) {
+            float[] wp = pieces.clone();
+            boolean any = false;
+            for (int i = 0; i + 4 < wp.length; i += 5) {
+                double f = org.erisia.watershed.core.FlowStats.waterWidth(pieces[i + 4], wet);
+                wp[i + 4] = (float) (pieces[i + 4] * f);
+                any |= f > 0.02;
+            }
+            wm = any ? mask(wp) : new boolean[18 * 18];
+        }
         QuadCollection.Builder qb = new QuadCollection.Builder();
         MutableQuad q = new MutableQuad();
         // the ground's bottom whole; its sides whole below the groove, and above it only where the groove doesn't reach
@@ -134,7 +147,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             for (int i = 0; i < 16; i++) {
                 int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
                 int ox = px + d.getStepX(), oz = pz + d.getStepZ();
-                if (!at(m, px, pz) || !at(m, ox, oz) || !downstream(pieces, d)) continue;   // (AdventurAgent: a fall where the bed rose read as water climbing)
+                if (!at(wm, px, pz) || !at(m, ox, oz) || !downstream(pieces, d)) continue;   // (AdventurAgent: a fall where the bed rose read as water climbing)
                 float a0 = i / 16f, a1 = (i + 1) / 16f, e = 0.004f;
                 q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);
                 if (d.getAxis() == Direction.Axis.X) {
@@ -161,7 +174,18 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                     if (top != null) box(q, qb, top, Direction.UP, x0, 1, za, x1, 1, zb, true);
                 } else {
                     if (top != null) box(q, qb, top, Direction.UP, x0, floor, za, x1, floor, zb, false);   // (the groove's floor)
-                    // the water
+                }
+            }
+        }
+        // the water, where the flow reaches
+        for (int px = 0; px < 16; px++) {
+            int pz = 0;
+            while (pz < 16) {
+                boolean g = at(wm, px, pz);
+                int z0 = pz;
+                while (pz < 16 && at(wm, px, pz) == g) pz++;
+                float x0 = px / 16f, x1 = (px + 1) / 16f, za = z0 / 16f, zb = pz / 16f;
+                if (g) {
                     q.reset().setSprite(water, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
                     q.setCubeFace(Direction.UP, x0, WATER, za, x1, WATER, zb);
                     q.bakeUvsFromPosition();
