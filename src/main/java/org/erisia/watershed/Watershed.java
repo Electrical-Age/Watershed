@@ -259,6 +259,27 @@ public final class Watershed {
                 src.sendSuccess(() -> Component.literal("Painted " + fn + " chunks."), true);
                 return n;
             })))
+            .then(Commands.literal("wet").executes(c -> {
+                var src = c.getSource();
+                var pos = src.getPosition();
+                float[] g = Weather.wetGrid(src.getServer().overworld(), pos.x, pos.z, src.getServer().overworld().getGameTime());
+                double w = g[4 + (Weather.WET_N / 2) * Weather.WET_N + Weather.WET_N / 2];
+                src.sendSuccess(() -> Component.literal(String.format("Stream wetness here %.2f (mean 1; %s); a 1-block bed runs %.0f%% full, a 2-block bed %.0f%%",
+                    w, Weather.wetOverride != null ? "overridden" : "from the rain", 100 * org.erisia.watershed.core.FlowStats.waterWidth(1, w),
+                    100 * org.erisia.watershed.core.FlowStats.waterWidth(2, w))), false);
+                return 1;
+            }).then(Commands.literal("set").then(Commands.argument("wetness", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0, 100)).executes(c -> {
+                double v = com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(c, "wetness");
+                Weather.wetOverride = v;
+                Weather.wet.clear();
+                c.getSource().sendSuccess(() -> Component.literal("Stream wetness set to " + v + " everywhere (test; /watershed wet clear to go back to the rain)."), true);
+                return 1;
+            }))).then(Commands.literal("clear").executes(c -> {
+                Weather.wetOverride = null;
+                Weather.wet.clear();
+                c.getSource().sendSuccess(() -> Component.literal("Stream wetness follows the rain again."), true);
+                return 1;
+            })))
             .then(Commands.literal("lake").executes(c -> {
                 var src = c.getSource();
                 BlockPos at = BlockPos.containing(src.getPosition());

@@ -161,8 +161,12 @@ public final class Weather {
      *  the long-run mean, with a baseflow: 0.3 + 0.7 x the smoothed rain. Mean 1. */
     public static final double WET_TAU = 600, WET_BASE = 0.3;
 
+    /** Test override of the wetness everywhere (/watershed wet set), or null. */
+    static volatile Double wetOverride;
+
     static float[] wetGrid(ServerLevel level, double px, double pz, long t) {
         int n = WET_N, st = WET_STEP;
+        Double ov = wetOverride;
         int ox = (int) Math.floor(px / st) * st - (n / 2) * st, oz = (int) Math.floor(pz / st) * st - (n / 2) * st;
         float[] out = new float[4 + n * n];
         out[0] = ox;
@@ -173,6 +177,10 @@ public final class Weather {
         int K = 30;
         for (int j = 0; j < n; j++)
             for (int i = 0; i < n; i++) {
+                if (ov != null) {
+                    out[4 + j * n + i] = ov.floatValue();
+                    continue;
+                }
                 double x = ox + i * st, z = oz + j * st, acc = 0, wsum = 0;
                 for (int k = 0; k < K; k++) {
                     long tk = t - k * 1200L;
