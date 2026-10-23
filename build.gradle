@@ -65,4 +65,7 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // (probes: -Pflowprobe=path/to/climate.bin runs FlowStatsProbe on a real climate)
+    if (project.hasProperty('flowprobe')) systemProperty 'flowprobe', project.property('flowprobe')
+    testLogging { showStandardStreams = project.hasProperty('flowprobe') }
 }
