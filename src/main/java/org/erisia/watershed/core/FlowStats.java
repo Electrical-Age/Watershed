@@ -46,13 +46,14 @@ public final class FlowStats {
         return Math.exp(0.5 * (lo + hi));
     }
 
-    /**
-     * How wide a stream's water runs in its bed (0..1 of the bed) when its catchment's wetness is w (mean 1): the bed is
-     * its p99 width (Baughn), the water (flow / p99)^WIDTH_EXP of it: ~40 % of a brook's bed on an average day.
-     */
+    /** The water's width within its bed goes as (flow / p99)^WATER_EXP: steeper than the beds' WIDTH_EXP, so most days
+     *  show dry margins (Baughn: "steeper"); ~25 % of a brook's bed on an average day, all of it at p99. */
+    public static final double WATER_EXP = 0.4;
+
+    /** How wide a stream's water runs in its bed (0..1 of the bed) when its catchment's wetness is w (mean 1). */
     public static double waterWidth(double bedWidth, double w) {
         double f = MEASURED.factor(meanFlow(bedWidth) / RUNOFF);
-        return Math.max(0, Math.min(1, Math.pow(Math.max(0, w) / f, WIDTH_EXP)));
+        return Math.max(0, Math.min(1, Math.pow(Math.max(0, w) / f, WATER_EXP)));
     }
 
     /** The reservoir lag (game seconds) of a catchment of area a (m²): as Hydro's, at the streams' pace. */
