@@ -153,6 +153,16 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             BlockState ns = level.getBlockState(np);
             if (ns.isSolidRender() || !ns.getFluidState().isEmpty()) continue;   // (into a stream or lake: no fall)
             boolean[] f = falls[d.get2DDataValue()];
+            // how far it falls: down past the open blocks to whatever stops it (Baughn: over a taller step the sheet
+            // hung in mid-air, a waterfall out of the wall)
+            float drop = 1 - WATER + 1;
+            for (int j = 1; j <= 24; j++) {
+                BlockState b = level.getBlockState(np.below(j));
+                if (!b.isSolidRender() && b.getFluidState().isEmpty() && !(b.getBlock() instanceof org.erisia.watershed.StreamBedBlock)) continue;
+                float surface = b.getBlock() instanceof org.erisia.watershed.StreamBedBlock ? WATER - j : !b.getFluidState().isEmpty() ? 1 - j - 0.1f : 1 - j;
+                drop = WATER - surface;
+                break;
+            }
             for (int i = 0; i < 16; i++) {
                 int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
                 int ox = px + d.getStepX(), oz = pz + d.getStepZ();
@@ -165,7 +175,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 }
                 int i0 = i;
                 while (i < 16 && f[i]) i++;
-                fall(q, qb, d, i0 / 16f, i / 16f);
+                fall(q, qb, d, i0 / 16f, i / 16f, drop);
             }
         }        BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
         for (int px = 0; px < 16; px++) {
@@ -215,9 +225,9 @@ public final class StreamBedModel implements DynamicBlockStateModel {
     /** A fall's thickness out from the block's side (blocks). */
     static final float FALL = 2 / 16f;
 
-    /** The falling sheet off side d over a0..a1 along it: outer face, both ends and its top, down to the bed below. */
-    void fall(MutableQuad q, QuadCollection.Builder qb, Direction d, float a0, float a1) {
-        float y0 = WATER - 1, y1 = WATER;
+    /** The falling sheet off side d over a0..a1 along it: outer face, both ends and its top, drop blocks down. */
+    void fall(MutableQuad q, QuadCollection.Builder qb, Direction d, float a0, float a1, float drop) {
+        float y0 = WATER - drop, y1 = WATER;
         float n0 = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : -FALL, n1 = n0 + FALL;
         boolean x = d.getAxis() == Direction.Axis.X;
         float x0 = x ? n0 : a0, x1 = x ? n1 : a1, z0 = x ? a0 : n0, z1 = x ? a1 : n1;
