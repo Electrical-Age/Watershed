@@ -85,6 +85,19 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         return m;
     }
 
+    /** Where the water runs in the groove m: as wide as the flow at wetness wet (m itself without a wetness yet). */
+    static boolean[] waterMask(float[] pieces, Float wet, boolean[] m) {
+        if (pieces == null || wet == null) return m;
+        float[] wp = pieces.clone();
+        boolean any = false;
+        for (int i = 0; i + 4 < wp.length; i += 5) {
+            double f = org.erisia.watershed.core.FlowStats.waterWidth(pieces[i + 4], wet);
+            wp[i + 4] = (float) (pieces[i + 4] * f);
+            any |= f > 0.02;
+        }
+        return any ? mask(wp) : new boolean[18 * 18];
+    }
+
     @Override
     public void collectParts(BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random, List<BlockStateModelPart> parts) {
         var data = level.getModelData(pos);
@@ -105,18 +118,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             }
         boolean[] m = pieces == null ? new boolean[18 * 18] : mask(pieces);
         // the water: as wide as the flow (Baughn: beds sized for the p99 flow, usually running below their banks)
-        Float wet = data.get(StreamBedEntity.WET);
-        boolean[] wm = m;
-        if (pieces != null && wet != null) {
-            float[] wp = pieces.clone();
-            boolean any = false;
-            for (int i = 0; i + 4 < wp.length; i += 5) {
-                double f = org.erisia.watershed.core.FlowStats.waterWidth(pieces[i + 4], wet);
-                wp[i + 4] = (float) (pieces[i + 4] * f);
-                any |= f > 0.02;
-            }
-            wm = any ? mask(wp) : new boolean[18 * 18];
-        }
+        boolean[] wm = waterMask(pieces, data.get(StreamBedEntity.WET), m);
         QuadCollection.Builder qb = new QuadCollection.Builder();
         MutableQuad q = new MutableQuad();
         // the ground's bottom whole; its sides whole below the groove, and above it only where the groove doesn't reach
@@ -144,7 +146,8 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 continue;
             }
             sideBelow(q, qb, src, d, floor, notch);
-            boolean bedNext = level.getBlockState(pos.relative(d)).getBlock() instanceof org.erisia.watershed.StreamBedBlock;
+            var nb = level.getBlockState(pos.relative(d)).getBlock();
+            boolean bedNext = nb instanceof org.erisia.watershed.StreamBedBlock || nb instanceof org.erisia.watershed.StreamFallBlock;   // (or over the lip of a fall)
             for (int i = 0; i < 16; i++) {
                 int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
                 float a0 = i / 16f, a1 = (i + 1) / 16f, top1 = 1;
@@ -169,6 +172,13 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 } else if (top != null)
                     for (int k = z0; k < pz; k++)
                         if (!at(notch, px, k)) box(q, qb, top, Direction.UP, x0, floor, k / 16f, x1, floor, (k + 1) / 16f, false);   // (the groove's floor)
+                        else {   // (the notch's own floor: the block below's top showed through, dark with AO, Baughn)
+                            q.reset().setFrom(top);
+                            q.setCubeFace(Direction.UP, x0, NOTCH_FLOOR, k / 16f, x1, NOTCH_FLOOR, (k + 1) / 16f);
+                            q.bakeUvsFromPosition();
+                            q.setAmbientOcclusion(false);
+                            qb.addUnculledFace(q.toBakedQuad());
+                        }
             }
         }
         // the water, where the flow reaches
@@ -183,7 +193,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                     for (int k = z0; k < pz; k++) {
                         boolean n = at(notch, px, k);
                         q.reset().setSprite(water, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
-                        float y = n ? 1 / 32f : WATER;   // (in a notch: on its floor)
+                        float y = n ? NOTCH_FLOOR + 1 / 32f : WATER;   // (in a notch: on its floor)
                         q.setCubeFace(Direction.UP, x0, y, k / 16f, x1, y, (k + 1) / 16f);
                         q.bakeUvsFromPosition();
                         q.setAmbientOcclusion(false);   // (Baughn: dark spots in the water)
@@ -225,6 +235,8 @@ public final class StreamBedModel implements DynamicBlockStateModel {
 
     /** Pixels of a groove cut to the bottom where the bed steps down beside it. */
     static final int NOTCH = 3;
+    /** The notch's floor (a hair above the block's bottom, over the block below's top face). */
+    static final float NOTCH_FLOOR = 1 / 64f;
 
     /** A boundary coordinate moved a hair inside the block (0 or 1), anything else as it is. */
     static float inset(float v) {
@@ -245,7 +257,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
     /** Water running down the notch's back (facing d), from the groove's water to the notch's floor. */
     void sheet(MutableQuad q, QuadCollection.Builder qb, Direction d, float xa, float za, float xb, float zb, float floor) {
         q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);
-        q.setCubeFace(d, Math.min(xa, xb), 1 / 32f, Math.min(za, zb), Math.max(xa, xb), WATER, Math.max(za, zb));
+        q.setCubeFace(d, Math.min(xa, xb), NOTCH_FLOOR + 1 / 32f, Math.min(za, zb), Math.max(xa, xb), WATER, Math.max(za, zb));
         q.bakeUvsFromPosition();
         q.setAmbientOcclusion(false);
         q.setShadeOverride(Direction.UP);   // (a vertical face shaded as one came out muddy beside the flat water)
@@ -259,7 +271,8 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         q.bakeUvsFromPosition();
         q.setTintIndex(-1);   // (a grass block's side has no tint; its top's tint would turn the dirt green)
         q.setAmbientOcclusion(false);   // (AdventurAgent: AO made the 2-pixel walls near black)
-        q.setShadeOverride(Direction.UP);   // (and the faces turned from the light stayed a dark sawtooth: shade them as tops)
+        if (lo > 0) q.setShadeOverride(Direction.UP);   // (and the faces turned from the light stayed a dark sawtooth: shade them as tops;
+        // a notch's full-height walls keep the side shading, else they stood out lighter than the dirt beside them, Baughn)
         qb.addUnculledFace(q.toBakedQuad());
     }
 

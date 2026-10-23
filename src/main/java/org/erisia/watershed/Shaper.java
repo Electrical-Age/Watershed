@@ -5,18 +5,16 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.Fluids;
 
 import java.util.List;
 
 /**
- * Terrain shaped to the streams' profiles (core.Profile; Baughn 2026-10-23: terrain may change, drops of 2+ as vanilla
- * cascades into plunge pools): a column's ground is dug down to its bed level or filled up to it, and where the bed
- * drops 2 or more to the next column downstream, the upper column holds a water source that pours down the lower
- * column (falling water, painted) into a pool one block deep on gravel. Every column paints only itself, from the
- * network alone, so chunks agree whatever order they are painted in. Drops of 1 are the bed model's notch.
+ * Terrain shaped to the streams' profiles (core.Profile; Baughn 2026-10-23: terrain may change): a column's ground is
+ * dug down to its bed level or filled up to it, and where the bed drops 2 or more from the column upstream, the lower
+ * column's bed is on gravel and falling water (StreamFallBlock) stands over it up to the upper bed. (Vanilla cascades
+ * spread 4-5 blocks wide down the slopes, AdventurAgent.) Every column paints only itself, from the network alone, so
+ * chunks agree whatever order they are painted in. Drops of 1 are the bed model's notch.
  */
 final class Shaper {
     private Shaper() {
@@ -51,24 +49,18 @@ final class Shaper {
         return l > 1e-6 && (dx * d.getStepX() + dz * d.getStepZ()) / l > 0.3;
     }
 
-    /** The side towards a neighbour downstream whose bed is 2+ lower (this column heads a cascade), or null. */
-    static Direction cascadeOut(Network net, int x, int z, Bed b) {
-        for (Direction d : Direction.Plane.HORIZONTAL) {
-            if (!towards(b.seg, d)) continue;
-            Bed n = bedAt(net, x + d.getStepX(), z + d.getStepZ());
-            if (n != null && n.y <= b.y - 2) return d;
-        }
-        return null;
+    /** A drop of 2+ into a column: the upper bed's level and the side it is on. */
+    record Fall(int top, Direction from) {
     }
 
-    /** The highest bed among the neighbours upstream 2+ above this one (this column is a plunge pool), or MIN_VALUE. */
-    static int cascadeIn(Network net, int x, int z, Bed b) {
-        int top = Integer.MIN_VALUE;
+    /** The highest bed among the neighbours upstream 2+ above this one (this column takes their fall), or null. */
+    static Fall cascadeIn(Network net, int x, int z, Bed b) {
+        Fall f = null;
         for (Direction d : Direction.Plane.HORIZONTAL) {
             Bed n = bedAt(net, x + d.getStepX(), z + d.getStepZ());
-            if (n != null && n.y >= b.y + 2 && towards(n.seg, d.getOpposite())) top = Math.max(top, n.y);
+            if (n != null && n.y >= b.y + 2 && towards(n.seg, d.getOpposite()) && (f == null || n.y > f.top)) f = new Fall(n.y, d);
         }
-        return top;
+        return f;
     }
 
     /** Stone and the like: a stream doesn't cut a groove in bare rock, it runs on gravel (Baughn). */
@@ -129,39 +121,30 @@ final class Shaper {
         return y;
     }
 
-    /** Walls round a source at p where its sides are open, except side out (the cascade's) and other water or beds. */
-    static void wall(ServerLevel level, BlockPos p, Direction out, BlockState with) {
-        for (Direction d : Direction.Plane.HORIZONTAL) {
-            if (d == out) continue;
-            BlockPos n = p.relative(d);
-            if (!level.hasChunkAt(n)) continue;
-            BlockState s = level.getBlockState(n);
-            if (s.getFluidState().isSource() || s.getBlock() instanceof StreamBedBlock || s.isCollisionShapeFullBlock(level, n)) continue;
-            if (s.isAir() || Watershed.clearable(s)) level.setBlock(n, with, 2 | 16);
-        }
+    /** Does a piece (block-local x1 z1 x2 z2 w) come in through side d (an end within 0.1 of it)? */
+    static boolean reaches(List<Float> p, Direction d) {
+        for (int i = 0; i + 4 < p.size(); i += 5)
+            for (int e = 0; e < 4; e += 2) {
+                double x = p.get(i + e), z = p.get(i + e + 1);
+                double along = d.getAxis() == Direction.Axis.X ? x : z;
+                double edge = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0;
+                if (Math.abs(along - edge) <= 0.1 || (edge == 0 ? along < 0 : along > 1)) return true;
+            }
+        return false;
     }
 
-    /** The head of a cascade at (x, y, z), pouring out towards side out: a source in place of the bed. */
-    static void head(ServerLevel level, int x, int y, int z, Direction out) {
-        BlockPos p = new BlockPos(x, y, z);
-        BlockState host = level.getBlockState(p);
-        level.setBlock(p, Blocks.WATER.defaultBlockState(), 2 | 16);
-        wall(level, p, out, fillFor(host));
-        level.scheduleTick(p, Fluids.WATER, 1);
-    }
-
-    /** A plunge pool at (x, y, z) under a cascade from height from: a source on gravel, falling water above it. */
-    static void pool(ServerLevel level, int x, int y, int z, int from) {
-        BlockPos p = new BlockPos(x, y, z);
-        BlockState host = level.getBlockState(p);
-        if (!level.getBlockState(p.below()).isAir()) level.setBlock(p.below(), Blocks.GRAVEL.defaultBlockState(), 2 | 16);
-        level.setBlock(p, Blocks.WATER.defaultBlockState(), 2 | 16);
-        wall(level, p, null, fillFor(host));
-        BlockState falling = Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 8);
-        for (int yy = y + 1; yy <= from; yy++) {
-            BlockPos q = new BlockPos(x, yy, z);
-            if (level.getBlockState(q).isAir()) level.setBlock(q, falling, 2 | 16);
+    /** The falling water over the bed at (x, y, z): from the block above it up to the upper bed's level. */
+    static void fall(ServerLevel level, int x, int y, int z, Fall f, List<Float> pieces) {
+        if (!reaches(pieces, f.from())) return;   // (a bank column of a wide stream: AdventurAgent saw water walls on dry gravel)
+        float[] arr = new float[pieces.size()];
+        for (int i = 0; i < arr.length; i++) arr[i] = pieces.get(i);
+        for (int yy = y + 1; yy <= f.top(); yy++) {
+            BlockPos p = new BlockPos(x, yy, z);
+            BlockState s = level.getBlockState(p);
+            if (!s.isAir() && !Watershed.clearable(s) || !s.getFluidState().isEmpty()) break;
+            level.setBlock(p, Registry.STREAM_FALL.get().defaultBlockState().setValue(StreamFallBlock.FACING, f.from())
+                .setValue(StreamFallBlock.TOP, yy == f.top()), 2 | 16);
+            if (level.getBlockEntity(p) instanceof StreamBedEntity e) e.set(null, arr);
         }
-        level.scheduleTick(new BlockPos(x, from, z), Fluids.WATER, 1);
     }
 }

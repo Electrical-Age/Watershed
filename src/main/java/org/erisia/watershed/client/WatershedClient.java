@@ -19,7 +19,10 @@ public final class WatershedClient {
             e.registerSpriteSet(Registry.GUST_DUST.get(), s -> new GustParticle.Provider(s, 0.05f, 0.004f, 50));
             e.registerSpriteSet(Registry.GUST_SNOW.get(), s -> new GustParticle.Provider(s, 0.06f, 0.008f, 70));
         });
-        modBus.addListener(RegisterBlockStateModels.class, e -> e.registerModel(StreamBedModel.ID, StreamBedModel.Unbaked.CODEC));
+        modBus.addListener(RegisterBlockStateModels.class, e -> {
+            e.registerModel(StreamBedModel.ID, StreamBedModel.Unbaked.CODEC);
+            e.registerModel(StreamFallModel.ID, StreamFallModel.Unbaked.CODEC);
+        });
         // tint 0: the ground's own (a grass top's green: the only tinted ground block it replaces); tint 1: the biome's water
         modBus.addListener(RegisterColorHandlersEvent.BlockTintSources.class, e -> e.register(java.util.List.of(
             net.minecraft.client.color.block.BlockTintSources.grass(),
@@ -34,6 +37,6 @@ public final class WatershedClient {
                                         net.minecraft.core.BlockPos pos) {
                     return BiomeColors.getAverageWaterColor(level, pos);
                 }
-            }), Registry.STREAM_BED.get()));
+            }), Registry.STREAM_BED.get(), Registry.STREAM_FALL.get()));
     }
 }

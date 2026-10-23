@@ -18,8 +18,11 @@ public final class Registry {
     public static final DeferredBlock<StreamBedBlock> STREAM_BED = BLOCKS.registerBlock("stream_bed", StreamBedBlock::new,
         p -> p.strength(0.6f).sound(net.minecraft.world.level.block.SoundType.GRAVEL).noLootTable()
             .noOcclusion());   // (neighbours keep their faces: a groove running into plain ground shows its wall, not a hole)
+    /** Falling water where a stream drops 2+ blocks (StreamFallBlock). */
+    public static final DeferredBlock<StreamFallBlock> STREAM_FALL = BLOCKS.registerBlock("stream_fall", StreamFallBlock::new,
+        p -> p.strength(0f).noLootTable().noOcclusion().replaceable().noCollision().sound(net.minecraft.world.level.block.SoundType.EMPTY));
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StreamBedEntity>> STREAM_BED_ENTITY =
-        BLOCK_ENTITIES.register("stream_bed", () -> new BlockEntityType<>(StreamBedEntity::new, STREAM_BED.get()));
+        BLOCK_ENTITIES.register("stream_bed", () -> new BlockEntityType<>(StreamBedEntity::new, STREAM_BED.get(), STREAM_FALL.get()));
 
     static final DeferredRegister<net.minecraft.core.particles.ParticleType<?>> PARTICLES = DeferredRegister.create(Registries.PARTICLE_TYPE, Watershed.MODID);
     static final DeferredRegister<net.minecraft.sounds.SoundEvent> SOUNDS = DeferredRegister.create(Registries.SOUND_EVENT, Watershed.MODID);

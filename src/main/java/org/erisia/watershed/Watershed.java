@@ -665,19 +665,16 @@ public final class Watershed {
                         continue;
                     }
                     changed++;
-                    if (yb == pb.y()) {
-                        Direction out = Shaper.cascadeOut(network, x, z, pb);
-                        if (out != null) {
-                            Shaper.head(level, x, yb, z, out);
-                            continue;
-                        }
-                        int from = Shaper.cascadeIn(network, x, z, pb);
-                        if (from != Integer.MIN_VALUE) {
-                            Shaper.pool(level, x, yb, z, from);
-                            continue;
-                        }
-                    }
                     top = yb;
+                    Shaper.Fall fall = yb == pb.y() ? Shaper.cascadeIn(network, x, z, pb) : null;
+                    if (fall != null) {   // (under a drop of 2+: a bed on gravel, the falling water above it)
+                        java.util.List<Float> fp = new java.util.ArrayList<>(pieces);
+                        if (fp.isEmpty()) clip(widest(segs, x, z), x, z, fp);
+                        level.setBlock(new BlockPos(x, yb, z), Blocks.GRAVEL.defaultBlockState(), 2 | 16);
+                        streamBed(level, x, yb, z, fp);
+                        Shaper.fall(level, x, yb, z, fall, fp);
+                        continue;
+                    }
                 }
                 if (spring && best <= 0 && !cold && contained(level, x, top, z) && Wetland.groundLike(level.getBlockState(new BlockPos(x, top, z)))) {
                     level.setBlock(new BlockPos(x, top, z), water, 2 | 16);
