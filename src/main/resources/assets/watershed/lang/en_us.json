@@ -1,4 +1,6 @@
 {
+  "block.watershed.stream_bed": "Stream bed",
+  "block.watershed.stream_in": "Stream in %s",
   "watershed.subtitle.wind": "Wind blows",
   "watershed.subtitle.rain_roof": "Rain drums on the roof",
   "watershed.subtitle.sand": "Sand hisses"

@@ -3,7 +3,7 @@ package org.erisia.watershed;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import org.erisia.watershed.core.NetCells;
 
-/** The config (config/watershed-common.toml): what the network compute uses. */
+/** The config (config/watershed-local.toml): what the network compute uses. */
 final class Config {
     static final ModConfigSpec SPEC;
     static final ModConfigSpec.DoubleValue CHANNEL_Q;

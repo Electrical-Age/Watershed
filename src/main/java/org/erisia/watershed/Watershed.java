@@ -4,6 +4,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.logging.LogUtils;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
@@ -225,7 +226,6 @@ public final class Watershed {
             LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
             if (c == null) continue;
             capLakes(level, c, structureBoxes(level, c));
-            thaw(level, c);
             if (Lakes.active()) Lakes.loaded(c);
             else drain(level, c);
         }
@@ -494,6 +494,7 @@ public final class Watershed {
         BlockState host = level.getBlockState(p);
         if (host.is(Registry.STREAM_BED.get()) || host.hasBlockEntity() || !host.getFluidState().isEmpty()
             || !host.isCollisionShapeFullBlock(level, p)) return;
+        if (Shaper.rocky(host)) host = Blocks.GRAVEL.defaultBlockState();   // (Baughn: carving bare stone looked wrong)
         level.setBlock(p, Registry.STREAM_BED.get().defaultBlockState(), 2 | 16);
         float[] arr = new float[pieces.size()];
         for (int i = 0; i < arr.length; i++) arr[i] = pieces.get(i);
@@ -610,7 +611,7 @@ public final class Watershed {
         // structures' whole bounding boxes (AdventurAgent: a modded town's plaza lay between its pieces and got wet)
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
         for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
-        int changed = 0;
+        int changed = 0, skipped = 0;
         capLakes(level, c, boxes);
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
@@ -619,11 +620,13 @@ public final class Watershed {
                 // not into structures (AdventurAgent: a marsh flooded a desert village's plaza): no water where any
                 // structure has a piece at the ground or just above it
                 if (inStructure(boxes, x, top, z)) continue;
-                if (frozen(level, x, top + 1, z)) continue;   // (ice and snow biomes: dry)
+                // ice and snow: no lakes, marsh or springs here; streams were left out of frozen ground by the
+                // network (per basin: per column they came and went on snowy mountains, Baughn)
+                boolean cold = frozen(level, x, top + 1, z);
                 if (Lakes.active() && Lakes.lakeAt(x, z) >= 0) continue;   // (the lakes' own: Lakes.syncChunk, below)
                 float lv = network.lakeLevel(x, z);
                 if (!Float.isNaN(lv) && waterTop(network.lakeAt(x, z), lv) <= top && (int) Math.floor(lv) > top) continue;   // (a lowered lake's dry bed)
-                if (!Float.isNaN(lv) && (int) Math.floor(lv) > top) {   // (a dry shore column: the inflowing brook's bed goes on)
+                if (!Float.isNaN(lv) && (int) Math.floor(lv) > top && !cold) {   // (a dry shore column: the inflowing brook's bed goes on)
                     int to = waterTop(network.lakeAt(x, z), lv);
                     for (int y = top + 1; y <= to; y++) {
                         BlockPos p = new BlockPos(x, y, z);
@@ -647,13 +650,36 @@ public final class Watershed {
                     } else clip(s, x, z, pieces);
                 }
                 // wetland round the brooks, not over them (AdventurAgent: a groove stopped short where it entered a marsh)
-                if (best <= 0 && pieces.isEmpty() && network.marsh(x, z)) {
+                if (best <= 0 && pieces.isEmpty() && network.marsh(x, z) && !cold) {
                     changed += Wetland.paint(level, x, top, z);
                     continue;
                 }
                 // where a brook rises: a one-block spring pool (AdventurAgent: a brook starting in the grass read as one
                 // that ended there)
-                if (spring && best <= 0 && contained(level, x, top, z) && Wetland.groundLike(level.getBlockState(new BlockPos(x, top, z)))) {
+                // the bed's level from the profile: the ground dug or filled to it; cascades where it drops 2+
+                Shaper.Bed pb = best > 0 || !pieces.isEmpty() ? Shaper.bedAt(segs, x, z) : null;
+                if (pb != null) {
+                    int yb = Shaper.shape(level, x, z, top, pb);
+                    if (yb == Integer.MIN_VALUE) {
+                        skipped++;
+                        continue;
+                    }
+                    changed++;
+                    if (yb == pb.y()) {
+                        Direction out = Shaper.cascadeOut(network, x, z, pb);
+                        if (out != null) {
+                            Shaper.head(level, x, yb, z, out);
+                            continue;
+                        }
+                        int from = Shaper.cascadeIn(network, x, z, pb);
+                        if (from != Integer.MIN_VALUE) {
+                            Shaper.pool(level, x, yb, z, from);
+                            continue;
+                        }
+                    }
+                    top = yb;
+                }
+                if (spring && best <= 0 && !cold && contained(level, x, top, z) && Wetland.groundLike(level.getBlockState(new BlockPos(x, top, z)))) {
                     level.setBlock(new BlockPos(x, top, z), water, 2 | 16);
                     BlockPos above = new BlockPos(x, top + 1, z);
                     if (!level.getBlockState(above).isAir() && clearable(level.getBlockState(above))) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);
@@ -687,6 +713,7 @@ public final class Watershed {
                 changed++;
             }
         if (changed > 0) c.markUnsaved();
+        if (skipped > 0) LOG.debug("Watershed: chunk {}: {} stream columns left alone (the ground changed since the compute)", c.getPos(), skipped);
         if (Lakes.active()) Lakes.syncChunk(level, c);
         try {
             Files.createDirectories(dir);

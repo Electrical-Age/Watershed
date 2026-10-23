@@ -23,6 +23,17 @@ public class StreamBedBlock extends Block implements EntityBlock {
         return new StreamBedEntity(pos, state);
     }
 
+    /** The host's item, named "Stream in Dirt" etc. (Baughn: Jade, which shows the picked item's name, showed a raw key). */
+    @Override
+    protected net.minecraft.world.item.ItemStack getCloneItemStack(net.minecraft.world.level.LevelReader level, BlockPos pos, BlockState state, boolean includeData) {
+        BlockState host = level.getBlockEntity(pos) instanceof StreamBedEntity e && e.host != null ? e.host : net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+        net.minecraft.world.item.ItemStack st = new net.minecraft.world.item.ItemStack(host.getBlock().asItem());
+        if (st.isEmpty()) st = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT);
+        st.set(net.minecraft.core.component.DataComponents.ITEM_NAME,
+            net.minecraft.network.chat.Component.translatable("block.watershed.stream_in", host.getBlock().getName()));
+        return st;
+    }
+
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
         if (!level.isClientSide() && !player.isCreative() && level.getBlockEntity(pos) instanceof StreamBedEntity e && e.host != null

@@ -169,10 +169,26 @@ public final class Offline {
         b = new Basins(p.height, r.filled, p.outlet, c.n);
         log.accept("routing x2 " + (System.currentTimeMillis() - t) + " ms, " + holes + " swallow holes, " + b.count + " basins");
         t = System.currentTimeMillis();
-        NetCells net = NetCells.classify(c, p, r, b);
+        NetCells net = NetCells.classify(c, p, r, b, frozen(c, table));
         log.accept("classify " + (System.currentTimeMillis() - t) + " ms: " + net.lakeKeys.length + " lake cells, " + net.marshKeys.length
             + " marsh cells, " + net.chains.size() + " chains");
         return new Result(cl, p, r, b, net);
+    }
+
+    /**
+     * Cells cold enough for snow: the biome's temperature lowered with height as vanilla does above sea level + 17
+     * (0.05 per 40 blocks; without its noise), under 0.15. Terralith's rocky mountains and peaks have patchy snow from
+     * their surface rules at every height (tools/hydro/snowline.py), which no temperature rule separates: there
+     * streams run, and the bed clears the snow over it.
+     */
+    static boolean[] frozen(Cells c, Climate.BiomeClimate[] table) {
+        boolean[] f = new boolean[c.n * c.n];
+        for (int i = 0; i < f.length; i++) {
+            if (!c.valid(i) || c.biome[i] < 0 || c.biome[i] >= table.length || table[c.biome[i]] == null) continue;
+            double t = table[c.biome[i]].temperature() - Math.max(0, c.ground[i] - 80) * 0.05 / 40;
+            f[i] = t < 0.15;
+        }
+        return f;
     }
 
     interface ShortBuffer3 {

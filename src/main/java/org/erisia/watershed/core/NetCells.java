@@ -39,7 +39,19 @@ public final class NetCells {
         this.half = half;
     }
 
+    /** Cells a stream stays dry over after leaving frozen ground (so a noisy biome border doesn't chop it up). */
+    static final int THAW = 8;
+
     public static NetCells classify(Cells c, Prep p, Routing r, Basins b) {
+        return classify(c, p, r, b, null);
+    }
+
+    /**
+     * frozen: cells cold enough for snow (Offline.frozen); no stream runs over them or for THAW cells below them, unless
+     * an unfrozen tributary joins (Baughn: no streams on snow and ice; per column they came and went on snowy mountains).
+     * The flow is kept: only what is painted changes.
+     */
+    public static NetCells classify(Cells c, Prep p, Routing r, Basins b, boolean[] frozen) {
         int n = c.n, nn = n * n;
         NetCells out = new NetCells(n, c.half);
         float[] level = new float[b.count + 1];
@@ -84,6 +96,29 @@ public final class NetCells {
         for (int i = 0; i < nn; i++) {
             int d = r.recv[i];
             if (ch[i] && d >= 0 && ch[d]) up[d]++;
+        }
+        if (frozen != null) {
+            // downstream order over the channel cells: run = unfrozen cells since the last frozen one (a head: THAW)
+            int[] pending = up.clone(), run = new int[nn], best = new int[nn];
+            Arrays.fill(best, -1);
+            int[] queue = new int[nn];
+            int qh = 0, qt = 0;
+            for (int i = 0; i < nn; i++) if (ch[i] && up[i] == 0) queue[qt++] = i;
+            while (qh < qt) {
+                int i = queue[qh++];
+                run[i] = frozen[i] ? 0 : best[i] < 0 ? THAW : Math.min(THAW, best[i] + 1);
+                int d = r.recv[i];
+                if (d >= 0 && ch[d]) {
+                    best[d] = Math.max(best[d], run[i]);
+                    if (--pending[d] == 0) queue[qt++] = d;
+                }
+            }
+            for (int i = 0; i < nn; i++) if (ch[i] && run[i] < THAW) ch[i] = false;
+            Arrays.fill(up, 0);
+            for (int i = 0; i < nn; i++) {
+                int d = r.recv[i];
+                if (ch[i] && d >= 0 && ch[d]) up[d]++;
+            }
         }
         // a brook leaving a lake starts in the lake (AdventurAgent: 2 rows of grass between a lake and its outflow's bed):
         // each head's largest lake donor goes first in its chain
@@ -131,25 +166,11 @@ public final class NetCells {
         int nc = chains.size();
         double min = minSpring;
         if (min <= 0 || nc == 0) return;
-        // chains flowing into each chain: those whose last cell is its head (lake-led chains: head = their second cell)
-        java.util.Map<Integer, Integer> byHead = new java.util.HashMap<>();
         boolean[] lakeLed = new boolean[nc];
-        for (int c = 0; c < nc; c++) {
-            int[] chn = chains.get(c);
-            lakeLed[c] = !springs.get(c) && chn.length > 2 && isLakeLed(c);
-            byHead.put(lakeLed[c] ? chn[1] : chn[0], c);
-        }
+        for (int c = 0; c < nc; c++) lakeLed[c] = lakeLed(c);
+        int[] down = down();
         int[] inflow = new int[nc];
-        int[] down = new int[nc];
-        Arrays.fill(down, -1);
-        for (int c = 0; c < nc; c++) {
-            int[] chn = chains.get(c);
-            Integer d = byHead.get(chn[chn.length - 1]);
-            if (d != null && d != c) {
-                down[c] = d;
-                inflow[d]++;
-            }
-        }
+        for (int c = 0; c < nc; c++) if (down[c] >= 0) inflow[down[c]]++;
         boolean[] spring = new boolean[nc], gone = new boolean[nc];
         double[] upLen = new double[nc];   // the longest dropped stream above a chain (its spring is that far upstream)
         java.util.ArrayDeque<Integer> work = new java.util.ArrayDeque<>();
@@ -186,10 +207,27 @@ public final class NetCells {
         springs.addAll(ks);
     }
 
-    /** Does chain c start inside a lake (a lake's outflow)? */
-    private boolean isLakeLed(int c) {
-        int h = chains.get(c)[0];
-        return !Float.isNaN(lakeLevel(h % n, h / n));
+    /** Does chain c start inside a lake (a lake's outflow: its first cell is the lake's, its second the head)? */
+    public boolean lakeLed(int c) {
+        int[] chn = chains.get(c);
+        return !springs.get(c) && chn.length > 2 && !Float.isNaN(lakeLevel(chn[0] % n, chn[0] / n));
+    }
+
+    /** Each chain's downstream chain (the one whose head is its last cell), or -1. */
+    public int[] down() {
+        int nc = chains.size();
+        java.util.Map<Integer, Integer> byHead = new java.util.HashMap<>();
+        for (int c = 0; c < nc; c++) {
+            int[] chn = chains.get(c);
+            byHead.put(lakeLed(c) ? chn[1] : chn[0], c);
+        }
+        int[] down = new int[nc];
+        for (int c = 0; c < nc; c++) {
+            int[] chn = chains.get(c);
+            Integer d = byHead.get(chn[chn.length - 1]);
+            down[c] = d != null && d != c ? d : -1;
+        }
+        return down;
     }
 
     /** A chain's length in blocks, cell centre to cell centre (its last cell is the next chain's head). */

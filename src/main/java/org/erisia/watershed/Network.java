@@ -13,11 +13,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The river network as tools/hydro/export.py writes it (WSH1, prototype): channel segments, lake cells with their
+ * The river network as Compute writes it (WSH2; WSH1 from tools/hydro/export.py still loads): channel segments, lake cells with their
  * level, exclusion circles; indexed by chunk.
  */
 public final class Network {
-    public record Segment(float x1, float z1, float x2, float z2, float width, float q) {   // (made on demand from the packed arrays)
+    /** A channel segment; y is its bed level and g the ground's top there at compute time (WSH2; NaN from a WSH1 file). */
+    public record Segment(float x1, float z1, float x2, float z2, float width, float q, float y, float g) {   // (made on demand from the packed arrays)
         /** Distance from (x, z) to the segment. */
         double distance(double x, double z) {
             double dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz;
@@ -31,7 +32,7 @@ public final class Network {
     }
 
     public final int half, cell;
-    /** Segments packed (6 floats each), and a chunk index into them: sorted chunk keys, offsets, segment numbers (a map of
+    /** Segments packed (STRIDE floats each: x1 z1 x2 z2 w q y g), and a chunk index into them: sorted chunk keys, offsets, segment numbers (a map of
      *  lists of records cost ~100 MB at 700k segments). */
     float[] seg = new float[0];
     long[] chunkKeys = new long[0];
@@ -43,6 +44,7 @@ public final class Network {
     float[] lakeLevels = new float[0];
     public final List<Circle> exclusions = new ArrayList<>();
     public int segmentCount;
+    static final int STRIDE = 8;
 
     static long key(int a, int b) {
         return ((long) a << 32) | (b & 0xFFFFFFFFL);
@@ -58,13 +60,19 @@ public final class Network {
         ByteBuffer b = ByteBuffer.wrap(all).order(ByteOrder.LITTLE_ENDIAN);
         byte[] magic = new byte[4];
         b.get(magic);
-        if (!new String(magic).equals("WSH1")) throw new IOException("not a WSH1 network: " + p);
+        String mg = new String(magic);
+        if (!mg.equals("WSH1") && !mg.equals("WSH2")) throw new IOException("not a WSH1/WSH2 network: " + p);
+        int in = mg.equals("WSH2") ? 8 : 6;
         Network n = new Network(b.getInt(), b.getInt());
         int ns = b.getInt();
         n.segmentCount = ns;
-        n.seg = new float[ns * 6];
-        b.asFloatBuffer().get(n.seg);
-        b.position(b.position() + ns * 24);
+        n.seg = new float[ns * STRIDE];
+        java.nio.FloatBuffer fb = b.asFloatBuffer();
+        for (int i = 0; i < ns; i++) {
+            fb.get(n.seg, i * STRIDE, in);
+            if (in < STRIDE) n.seg[i * STRIDE + 6] = n.seg[i * STRIDE + 7] = Float.NaN;
+        }
+        b.position(b.position() + ns * in * 4);
         // (chunk, segment) pairs as longs (chunk key's bits can't fit with the index: two passes, count then fill)
         it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap count = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
         for (int pass = 0; pass < 2; pass++) {
@@ -77,7 +85,8 @@ public final class Network {
                 count.clear();
             }
             for (int i = 0; i < ns; i++) {
-                float x1 = n.seg[6 * i], z1 = n.seg[6 * i + 1], x2 = n.seg[6 * i + 2], z2 = n.seg[6 * i + 3], w = n.seg[6 * i + 4];
+                int o = STRIDE * i;
+                float x1 = n.seg[o], z1 = n.seg[o + 1], x2 = n.seg[o + 2], z2 = n.seg[o + 3], w = n.seg[o + 4];
                 double r = w / 2 + 1;
                 int c0 = (int) Math.floor(Math.min(x1, x2) - r) >> 4, c1 = (int) Math.floor(Math.max(x1, x2) + r) >> 4;
                 int d0 = (int) Math.floor(Math.min(z1, z2) - r) >> 4, d1 = (int) Math.floor(Math.max(z1, z2) + r) >> 4;
@@ -158,8 +167,8 @@ public final class Network {
         if (at < 0) return List.of();
         List<Segment> out = new ArrayList<>(chunkStart[at + 1] - chunkStart[at]);
         for (int j = chunkStart[at]; j < chunkStart[at + 1]; j++) {
-            int i = chunkSegs[j] * 6;
-            out.add(new Segment(seg[i], seg[i + 1], seg[i + 2], seg[i + 3], seg[i + 4], seg[i + 5]));
+            int i = chunkSegs[j] * STRIDE;
+            out.add(new Segment(seg[i], seg[i + 1], seg[i + 2], seg[i + 3], seg[i + 4], seg[i + 5], seg[i + 6], seg[i + 7]));
         }
         return out;
     }

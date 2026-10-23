@@ -23,6 +23,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import org.erisia.watershed.core.Cells;
 import org.erisia.watershed.core.Climate;
 import org.erisia.watershed.core.NetCells;
+import org.erisia.watershed.core.Profile;
 import org.erisia.watershed.core.Offline;
 import org.erisia.watershed.core.Tracer;
 
@@ -301,7 +302,10 @@ final class Compute implements Runnable {
         for (int z = 0; z < 16; z++)
             for (int x = 0; x < 16; x++) {
                 int bx = cx * 16 + x + half, bz = cz * 16 + z + half;
-                if (bx >= 0 && bz >= 0 && bx < bh.N && bz < bh.N) bh.set(bx, bz, (short) col.mbnl()[z * 16 + x]);
+                if (bx >= 0 && bz >= 0 && bx < bh.N && bz < bh.N) {
+                    bh.set(bx, bz, (short) col.mbnl()[z * 16 + x]);
+                    if (col.mbnl()[z * 16 + x] > col.floor()[z * 16 + x]) bh.setWater(bx, bz);
+                }
             }
         done.incrementAndGet();
     }
@@ -323,6 +327,14 @@ final class Compute implements Runnable {
         return out;
     }
 
+    /**
+     * Traces every chain (pieces in order, per chain), then gives each its bed levels (core.Profile), tributaries before
+     * the chain they join: that starts no higher than the lowest of their ends; a lake's outflow starts no higher than the
+     * lake. (Pinned the other way, a tributary held up to the trunk's level where their lines met was filled for blocks
+     * where the trunk's line ran on the higher bank; held no lower than a lake or the sea it enters, its last columns were
+     * filled up to it; the painter instead never digs beside water.)
+     */
+    @SuppressWarnings("unchecked")
     List<float[]> trace(NetCells net, BlockHeights bh, int n) throws InterruptedException {
         int threads = Math.max(1, Math.min(3, Runtime.getRuntime().availableProcessors() / 4));
         ExecutorService ex = Executors.newFixedThreadPool(threads, r -> {
@@ -331,23 +343,27 @@ final class Compute implements Runnable {
             t.setPriority(Thread.MIN_PRIORITY);
             return t;
         });
-        List<float[]> out = java.util.Collections.synchronizedList(new ArrayList<>());
+        int nc = net.chains.size();
+        List<float[]>[] per = new List[nc];
         done.set(0);
-        total = net.chains.size();
+        total = nc;
         Tracer.Heights H = (x, z) -> {
             int ax = x + half, az = z + half;
             if (ax < 0 || az < 0 || ax >= bh.N || az >= bh.N) return Integer.MIN_VALUE;
             short v = bh.get(ax, az);
             return v == Short.MIN_VALUE ? Integer.MIN_VALUE : v;
         };
-        for (int ci = 0; ci < net.chains.size(); ci++) {
+        for (int ci = 0; ci < nc; ci++) {
+            int c = ci;
             int[] ch = net.chains.get(ci);
             float[] w = net.widths.get(ci);
             boolean spring = net.springs.get(ci);
             ex.submit(() -> {
+                List<float[]> ps = new ArrayList<>();
                 try {
                     int[] pins = Tracer.pins(ch.length);
-                    for (int k = 0; k + 1 < pins.length; k++) out.add(Tracer.trace(ch, w, pins, k, n, half, H, spring));
+                    for (int k = 0; k + 1 < pins.length; k++) ps.add(Tracer.trace(ch, w, pins, k, n, half, H, spring));
+                    per[c] = ps;
                 } catch (Throwable t) {
                     Watershed.LOG.debug("Watershed: a chain failed to trace", t);
                 }
@@ -356,6 +372,51 @@ final class Compute implements Runnable {
         }
         ex.shutdown();
         ex.awaitTermination(1, TimeUnit.DAYS);
+        message = "profiles";
+        // (over water, a vanilla river or a pond the line crosses, the bed is free: nothing is painted there)
+        Tracer.Heights P = (x, z) -> {
+            int ax = x + half, az = z + half;
+            if (ax >= 0 && az >= 0 && ax < bh.N && az < bh.N && bh.water(ax, az)) return Profile.WATER;
+            return H.h(x, z);
+        };
+        int[] down = net.down();
+        int[] inflow = new int[nc];
+        for (int c = 0; c < nc; c++) if (down[c] >= 0) inflow[down[c]]++;
+        // upstream first: a chain starts no higher than the lowest end of the chains flowing into it
+        int[] cap = new int[nc];
+        java.util.Arrays.fill(cap, Integer.MAX_VALUE);
+        java.util.ArrayDeque<Integer> work = new java.util.ArrayDeque<>();
+        for (int c = 0; c < nc; c++) if (inflow[c] == 0) work.add(c);
+        long[] cut = new long[5], fill = new long[4], drops = new long[4];
+        long cols = 0;
+        List<float[]> out = new ArrayList<>();
+        while (!work.isEmpty()) {
+            int c = work.poll();
+            int d = down[c];
+            int[] chn = net.chains.get(c);
+            int startMax = cap[c];
+            if (net.lakeLed(c)) startMax = Math.min(startMax, (int) Math.floor(net.lakeLevel(chn[0] % n, chn[0] / n)));
+            if (per[c] == null) {
+                if (d >= 0 && --inflow[d] == 0) work.add(d);
+                continue;
+            }
+            Profile.Result r = Profile.run(per[c], P, startMax, Integer.MIN_VALUE);
+            if (d >= 0) {
+                if (r.level.length > 0) cap[d] = Math.min(cap[d], r.level[r.level.length - 1]);
+                if (--inflow[d] == 0) work.add(d);
+            }
+            out.addAll(r.pieces);
+            cols += r.bx.length;
+            for (int i = 0; i < 5; i++) cut[i] += r.cut[i];
+            for (int i = 0; i < 4; i++) {
+                fill[i] += r.fill[i];
+                drops[i] += r.drops[i];
+            }
+        }
+        String st = String.format("profiles: %d columns; dug by 1/2/3/4+: %d/%d/%d/%d; filled by 1/2/3+: %d/%d/%d; drops of 1/2/3+: %d/%d/%d",
+            cols, cut[1], cut[2], cut[3], cut[4], fill[1], fill[2], fill[3], drops[1], drops[2], drops[3]);
+        Watershed.LOG.info("Watershed compute: {}", st);
+        message = st;
         return out;
     }
 
@@ -386,13 +447,13 @@ final class Compute implements Runnable {
         return out;
     }
 
-    /** network.bin, WSH1 (tools/hydro/export.py's format). */
+    /** network.bin, WSH2: WSH1 (tools/hydro/export.py's format) with 8 floats a segment (core.Profile: + bed level, ground). */
     void write(Path p, NetCells net, List<float[]> segs, List<float[]> circles) throws IOException {
         try (DataOutputStream o = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(p), 1 << 20))) {
             ByteBuffer b = ByteBuffer.allocate(1 << 16).order(ByteOrder.LITTLE_ENDIAN);
-            b.put("WSH1".getBytes()).putInt(half).putInt(Cells.CELL);
+            b.put("WSH2".getBytes()).putInt(half).putInt(Cells.CELL);
             int ns = 0;
-            for (float[] s : segs) ns += s.length / 6;
+            for (float[] s : segs) ns += s.length / Profile.STRIDE;
             b.putInt(ns);
             for (float[] s : segs)
                 for (float v : s) {
@@ -428,6 +489,17 @@ final class Compute implements Runnable {
 
     /** N x N block heights (int16) in a memory-mapped scratch file, in bands of rows (a map is at most 2 GB). */
     static final class BlockHeights implements AutoCloseable {
+        /** Columns whose top is a fluid (MOTION_BLOCKING_NO_LEAVES above OCEAN_FLOOR). */
+        final java.util.BitSet water = new java.util.BitSet();
+
+        synchronized void setWater(int x, int z) {
+            water.set(z * N + x);
+        }
+
+        synchronized boolean water(int x, int z) {
+            return water.get(z * N + x);
+        }
+
         final int N, rowsPerBand;
         final MappedByteBuffer[] bands;
         final FileChannel ch;

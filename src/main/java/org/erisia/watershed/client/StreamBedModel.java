@@ -122,6 +122,20 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         // the ground's bottom whole; its sides whole below the groove, and above it only where the groove doesn't reach
         // the edge (a stream bed doesn't occlude its neighbours, so a full side would stand across the next bed's groove)
         float floor = 1 - DEPTH / 16f;
+        // a step down (the bed downstream one lower): the groove's last NOTCH pixels on that side are cut to the block's
+        // bottom and the water runs down their back, all inside this block (Baughn: water is never drawn in an air
+        // block; the old falls hung in the air beside the bed)
+        boolean[] notch = new boolean[18 * 18];
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos np = pos.relative(d);
+            if (!level.getBlockState(np).isAir() || !(level.getBlockState(np.below()).getBlock() instanceof org.erisia.watershed.StreamBedBlock)
+                || !downstream(pieces, d)) continue;
+            for (int i = 0; i < 16; i++)
+                for (int k = 0; k < NOTCH; k++) {
+                    int px = d == Direction.WEST ? k : d == Direction.EAST ? 15 - k : i, pz = d == Direction.NORTH ? k : d == Direction.SOUTH ? 15 - k : i;
+                    if (at(m, px, pz)) notch[(px + 1) * 18 + pz + 1] = true;
+                }
+        }
         for (Direction d : Direction.values()) {
             if (d == Direction.UP || face[d.get3DDataValue()] == null) continue;
             BakedQuad src = face[d.get3DDataValue()];
@@ -129,58 +143,20 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 box(q, qb, src, d, 0, 0, 0, 1, 0, 1, true);
                 continue;
             }
-            box(q, qb, src, d, 0, 0, 0, 1, floor, 1, true);
+            sideBelow(q, qb, src, d, floor, notch);
             boolean bedNext = level.getBlockState(pos.relative(d)).getBlock() instanceof org.erisia.watershed.StreamBedBlock;
             for (int i = 0; i < 16; i++) {
                 int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
                 float a0 = i / 16f, a1 = (i + 1) / 16f, top1 = 1;
                 if (at(m, px, pz)) {
-                    if (bedNext) continue;   // (the groove goes on into the next bed)
+                    if (bedNext || at(notch, px, pz)) continue;   // (the groove goes on into the next bed, or down a step)
                     top1 = at(wm, px, pz) ? WATER : 1;   // (closed; where water runs, up to its surface, which spills over)
                 }
                 if (d.getAxis() == Direction.Axis.X) box(q, qb, src, d, 0, floor, a0, 1, top1, a1, !at(m, px, pz));
                 else box(q, qb, src, d, a0, floor, 0, a1, top1, 1, !at(m, px, pz));
             }
         }
-        // over a ledge (AdventurAgent: the groove stopped at a 1-block step): where the groove leaves the block on a side
-        // whose neighbour isn't solid, the water falls down that side to the bed below: a sheet FALL thick (Baughn: a flat
-        // quad had no depth and left its edges open), its outer face, its two ends and its top, down to the lower bed's
-        // water. Where a groove reaches a side whose neighbour isn't a stream bed (no groove goes on), the side is closed
-        // above the floor (to the water's height where it falls), else you saw under the water (Baughn)
-        boolean[][] falls = new boolean[4][16];
-        for (Direction d : Direction.Plane.HORIZONTAL) {
-            BlockPos np = pos.relative(d);
-            BlockState ns = level.getBlockState(np);
-            if (ns.isSolidRender() || !ns.getFluidState().isEmpty()) continue;   // (into a stream or lake: no fall)
-            boolean[] f = falls[d.get2DDataValue()];
-            // how far it falls: down past the open blocks to whatever stops it (Baughn: over a taller step the sheet
-            // hung in mid-air, a waterfall out of the wall)
-            float drop = 1 - WATER + 1;
-            // (only within the section below: the mesher's region holds just the neighbouring sections; reading further
-            // crashed Baughn's client)
-            int jmax = Math.min(24, np.getY() - (((pos.getY() >> 4) - 1) << 4));
-            for (int j = 1; j <= jmax; j++) {
-                BlockState b = level.getBlockState(np.below(j));
-                if (!b.isSolidRender() && b.getFluidState().isEmpty() && !(b.getBlock() instanceof org.erisia.watershed.StreamBedBlock)) continue;
-                float surface = b.getBlock() instanceof org.erisia.watershed.StreamBedBlock ? WATER - j : !b.getFluidState().isEmpty() ? 1 - j - 0.1f : 1 - j;
-                drop = WATER - surface;
-                break;
-            }
-            for (int i = 0; i < 16; i++) {
-                int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
-                int ox = px + d.getStepX(), oz = pz + d.getStepZ();
-                f[i] = at(wm, px, pz) && at(m, ox, oz) && downstream(pieces, d);   // (AdventurAgent: a fall where the bed rose read as water climbing)
-            }
-            for (int i = 0; i < 16; ) {
-                if (!f[i]) {
-                    i++;
-                    continue;
-                }
-                int i0 = i;
-                while (i < 16 && f[i]) i++;
-                fall(q, qb, d, i0 / 16f, i / 16f, drop);
-            }
-        }        BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
+        BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
         for (int px = 0; px < 16; px++) {
             int pz = 0;
             while (pz < 16) {
@@ -190,9 +166,9 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 float x0 = px / 16f, x1 = (px + 1) / 16f, za = z0 / 16f, zb = pz / 16f;
                 if (!g) {
                     if (top != null) box(q, qb, top, Direction.UP, x0, 1, za, x1, 1, zb, true);
-                } else {
-                    if (top != null) box(q, qb, top, Direction.UP, x0, floor, za, x1, floor, zb, false);   // (the groove's floor)
-                }
+                } else if (top != null)
+                    for (int k = z0; k < pz; k++)
+                        if (!at(notch, px, k)) box(q, qb, top, Direction.UP, x0, floor, k / 16f, x1, floor, (k + 1) / 16f, false);   // (the groove's floor)
             }
         }
         // the water, where the flow reaches
@@ -203,45 +179,88 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 int z0 = pz;
                 while (pz < 16 && at(wm, px, pz) == g) pz++;
                 float x0 = px / 16f, x1 = (px + 1) / 16f, za = z0 / 16f, zb = pz / 16f;
-                if (g) {
-                    q.reset().setSprite(water, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
-                    q.setCubeFace(Direction.UP, x0, WATER, za, x1, WATER, zb);
-                    q.bakeUvsFromPosition();
-                    qb.addUnculledFace(q.toBakedQuad());
-                }
+                if (g)
+                    for (int k = z0; k < pz; k++) {
+                        boolean n = at(notch, px, k);
+                        q.reset().setSprite(water, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
+                        float y = n ? 1 / 32f : WATER;   // (in a notch: on its floor)
+                        q.setCubeFace(Direction.UP, x0, y, k / 16f, x1, y, (k + 1) / 16f);
+                        q.bakeUvsFromPosition();
+                        q.setAmbientOcclusion(false);   // (Baughn: dark spots in the water)
+                        qb.addUnculledFace(q.toBakedQuad());
+                    }
             }
         }
-        // the groove's walls: where a groove pixel meets ground (inside the block), a wall in the ground's side texture
+        // the groove's walls: where a groove pixel meets ground, a wall in the ground's side texture; on the block's edge
+        // only where the neighbour isn't a full block (its own face is there: both drawn z-fought, Baughn), inset a hair
+        boolean[] solid = new boolean[4], open = new boolean[4];
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockState ns = level.getBlockState(pos.relative(d));
+            solid[d.get2DDataValue()] = ns.isSolidRender();
+            open[d.get2DDataValue()] = ns.isAir();
+        }
         if (side != null)
             for (int px = 0; px < 16; px++)
                 for (int pz = 0; pz < 16; pz++) {
                     if (!at(m, px, pz)) continue;
                     float x0 = px / 16f, x1 = (px + 1) / 16f, z0 = pz / 16f, z1 = (pz + 1) / 16f;
-                    if (!at(m, px - 1, pz)) wall(q, qb, side, Direction.EAST, x0, z0, x0, z1, floor);
-                    if (!at(m, px + 1, pz)) wall(q, qb, side, Direction.WEST, x1, z0, x1, z1, floor);
-                    if (!at(m, px, pz - 1)) wall(q, qb, side, Direction.SOUTH, x0, z0, x1, z0, floor);
-                    if (!at(m, px, pz + 1)) wall(q, qb, side, Direction.NORTH, x0, z1, x1, z1, floor);
+                    float lo = at(notch, px, pz) ? 0 : floor;
+                    if (!at(m, px - 1, pz) && !(px == 0 && (solid[Direction.WEST.get2DDataValue()] || open[Direction.WEST.get2DDataValue()] && at(notch, px, pz))))
+                        wall(q, qb, side, Direction.EAST, inset(x0), z0, inset(x0), z1, lo);
+                    if (!at(m, px + 1, pz) && !(px == 15 && (solid[Direction.EAST.get2DDataValue()] || open[Direction.EAST.get2DDataValue()] && at(notch, px, pz))))
+                        wall(q, qb, side, Direction.WEST, inset(x1), z0, inset(x1), z1, lo);
+                    if (!at(m, px, pz - 1) && !(pz == 0 && (solid[Direction.NORTH.get2DDataValue()] || open[Direction.NORTH.get2DDataValue()] && at(notch, px, pz))))
+                        wall(q, qb, side, Direction.SOUTH, x0, inset(z0), x1, inset(z0), lo);
+                    if (!at(m, px, pz + 1) && !(pz == 15 && (solid[Direction.SOUTH.get2DDataValue()] || open[Direction.SOUTH.get2DDataValue()] && at(notch, px, pz))))
+                        wall(q, qb, side, Direction.NORTH, x0, inset(z1), x1, inset(z1), lo);
+                    // the notch's back: where the groove floor ends at a notch pixel, water down to the notch's floor
+                    if (at(notch, px, pz)) continue;
+                    if (at(notch, px - 1, pz)) sheet(q, qb, Direction.WEST, x0, z0, x0, z1, floor);
+                    if (at(notch, px + 1, pz)) sheet(q, qb, Direction.EAST, x1, z0, x1, z1, floor);
+                    if (at(notch, px, pz - 1)) sheet(q, qb, Direction.NORTH, x0, z0, x1, z0, floor);
+                    if (at(notch, px, pz + 1)) sheet(q, qb, Direction.SOUTH, x0, z1, x1, z1, floor);
                 }
         parts.add(new SimpleModelWrapper(qb.build(), true, particle));
     }
 
-    /** A fall's thickness out from the block's side (blocks). */
-    static final float FALL = 2 / 16f;
+    /** Pixels of a groove cut to the bottom where the bed steps down beside it. */
+    static final int NOTCH = 3;
 
-    /** The falling sheet off side d over a0..a1 along it: outer face, both ends and its top, drop blocks down. */
-    void fall(MutableQuad q, QuadCollection.Builder qb, Direction d, float a0, float a1, float drop) {
-        float y0 = WATER - drop, y1 = WATER;
-        float n0 = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : -FALL, n1 = n0 + FALL;
-        boolean x = d.getAxis() == Direction.Axis.X;
-        float x0 = x ? n0 : a0, x1 = x ? n1 : a1, z0 = x ? a0 : n0, z1 = x ? a1 : n1;
-        Direction e0 = x ? Direction.NORTH : Direction.WEST, e1 = x ? Direction.SOUTH : Direction.EAST;
-        for (Direction f : new Direction[]{d, e0, e1, Direction.UP}) {
-            q.reset().setSprite(f == Direction.UP ? water : flow, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);
-            q.setCubeFace(f, new org.joml.Vector3f(x0, y0, z0), new org.joml.Vector3f(x1, y1, z1));
-            q.bakeUvsFromPosition();
-            q.setAmbientOcclusion(false);
-            qb.addUnculledFace(q.toBakedQuad());
+    /** A boundary coordinate moved a hair inside the block (0 or 1), anything else as it is. */
+    static float inset(float v) {
+        return v == 0 ? 0.002f : v == 1 ? 0.998f : v;
+    }
+
+    /** The block's side d below the groove floor, open where the notch reaches it. */
+    static void sideBelow(MutableQuad q, QuadCollection.Builder qb, BakedQuad src, Direction d, float floor, boolean[] notch) {
+        for (int i = 0; i < 16; i++) {
+            int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
+            float a0 = i / 16f, a1 = (i + 1) / 16f;
+            if (at(notch, px, pz)) continue;
+            if (d.getAxis() == Direction.Axis.X) box(q, qb, src, d, 0, 0, a0, 1, floor, a1, true);
+            else box(q, qb, src, d, a0, 0, 0, a1, floor, 1, true);
         }
+    }
+
+    /** Water running down the notch's back (facing d), from the groove's water to the notch's floor. */
+    void sheet(MutableQuad q, QuadCollection.Builder qb, Direction d, float xa, float za, float xb, float zb, float floor) {
+        q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);
+        q.setCubeFace(d, Math.min(xa, xb), 1 / 32f, Math.min(za, zb), Math.max(xa, xb), WATER, Math.max(za, zb));
+        q.bakeUvsFromPosition();
+        q.setAmbientOcclusion(false);
+        q.setShadeOverride(Direction.UP);   // (a vertical face shaded as one came out muddy beside the flat water)
+        qb.addUnculledFace(q.toBakedQuad());
+    }
+
+    /** A wall facing d, a pixel wide, from lo to the top, at the given edge. */
+    static void wall(MutableQuad q, QuadCollection.Builder qb, BakedQuad src, Direction d, float xa, float za, float xb, float zb, float lo) {
+        q.reset().setFrom(src);
+        q.setCubeFace(d, Math.min(xa, xb), lo, Math.min(za, zb), Math.max(xa, xb), 1, Math.max(za, zb));
+        q.bakeUvsFromPosition();
+        q.setTintIndex(-1);   // (a grass block's side has no tint; its top's tint would turn the dirt green)
+        q.setAmbientOcclusion(false);   // (AdventurAgent: AO made the 2-pixel walls near black)
+        q.setShadeOverride(Direction.UP);   // (and the faces turned from the light stayed a dark sawtooth: shade them as tops)
+        qb.addUnculledFace(q.toBakedQuad());
     }
 
     /** Does a piece run out of the block towards side d (its direction, x1 to x2, is downstream)? */
@@ -265,17 +284,6 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         q.bakeUvsFromPosition();
         if (culled) qb.addCulledFace(d, q.toBakedQuad());
         else qb.addUnculledFace(q.toBakedQuad());
-    }
-
-    /** A wall facing d, a pixel wide, from the groove floor to the top, at the given edge. */
-    static void wall(MutableQuad q, QuadCollection.Builder qb, BakedQuad src, Direction d, float xa, float za, float xb, float zb, float floor) {
-        q.reset().setFrom(src);
-        q.setCubeFace(d, Math.min(xa, xb), floor, Math.min(za, zb), Math.max(xa, xb), 1, Math.max(za, zb));
-        q.bakeUvsFromPosition();
-        q.setTintIndex(-1);   // (a grass block's side has no tint; its top's tint would turn the dirt green)
-        q.setAmbientOcclusion(false);   // (AdventurAgent: AO made the 2-pixel walls near black)
-        q.setShadeOverride(Direction.UP);   // (and the faces turned from the light stayed a dark sawtooth: shade them as tops)
-        qb.addUnculledFace(q.toBakedQuad());
     }
 
     @Override
