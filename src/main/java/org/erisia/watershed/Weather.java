@@ -182,6 +182,11 @@ public final class Weather {
                     continue;
                 }
                 double x = ox + i * st, z = oz + j * st, acc = 0, wsum = 0;
+                // stopped land (Stasis): its streams stand still at their usual flow
+                if (!StasisCompat.running(level, new net.minecraft.core.BlockPos((int) x, (int) sample(ground, x, z), (int) z))) {
+                    out[4 + j * n + i] = 1;
+                    continue;
+                }
                 for (int k = 0; k < K; k++) {
                     long tk = t - k * 1200L;
                     double l = 0;

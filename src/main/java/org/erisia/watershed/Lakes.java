@@ -212,11 +212,23 @@ public final class Lakes {
             int bx = lk.cx() * Cells.CELL - hy.half, bz = lk.cz() * Cells.CELL - hy.half;
             if (!StasisCompat.running(level, new BlockPos(bx, (int) lk.spill(), bz))) stopped.add(l);
         }
+        // rain over stopped land doesn't run off (Stasis): the share of each lake's catchment points where time runs
+        java.util.Map<Integer, Double> runs = new java.util.HashMap<>();
+        for (int l : want) {
+            Hydro.Lake lk = hy.lakes[l];
+            float[] pt = lk.pts();
+            double w = 0, wr = 0;
+            for (int i = 0; i + 2 < pt.length; i += 3) {
+                w += pt[i + 2];
+                if (StasisCompat.running(level, new BlockPos((int) pt[i], (int) lk.spill(), (int) pt[i + 1]))) wr += pt[i + 2];
+            }
+            runs.put(l, w > 0 ? wr / w : 1);
+        }
         List<RainCells.Cell> forced = new ArrayList<>(Weather.forced);
         busy = true;
         worker.submit(() -> {
             try {
-                LakeSim.Rain rain = (i, l, ep) -> ratio(l, ep, forced);
+                LakeSim.Rain rain = (i, l, ep) -> ratio(l, ep, forced) * runs.getOrDefault(i, 1.0);
                 LakeSim.Stopped stop = (i, l) -> stopped.contains(i);
                 double[] st = stage.clone();
                 for (int l : want) sim.advance(l, e, rain, stop);
