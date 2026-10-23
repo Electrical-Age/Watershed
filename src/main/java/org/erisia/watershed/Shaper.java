@@ -11,10 +11,11 @@ import java.util.List;
 
 /**
  * Terrain shaped to the streams' profiles (core.Profile; Baughn 2026-10-23: terrain may change): a column's ground is
- * dug down to its bed level or filled up to it, and where the bed drops 2 or more from the column upstream, the lower
- * column's bed is on gravel and falling water (StreamFallBlock) stands over it up to the upper bed. (Vanilla cascades
- * spread 4-5 blocks wide down the slopes, AdventurAgent.) Every column paints only itself, from the network alone, so
- * chunks agree whatever order they are painted in. Drops of 1 are the bed model's notch.
+ * dug down to its bed level or filled up to it, and where the bed drops from the column upstream, falling water
+ * (StreamFallBlock) stands over the lower column's bed up to the upper bed (on gravel under drops of 2+). Vanilla
+ * cascades spread 4-5 blocks wide down the slopes (AdventurAgent); a notch cut into the upper bed for 1-block steps
+ * rendered badly (Baughn). Every column paints only itself, from the network alone, so chunks agree whatever order they
+ * are painted in.
  */
 final class Shaper {
     private Shaper() {
@@ -49,16 +50,16 @@ final class Shaper {
         return l > 1e-6 && (dx * d.getStepX() + dz * d.getStepZ()) / l > 0.3;
     }
 
-    /** A drop of 2+ into a column: the upper bed's level and the side it is on. */
+    /** A drop into a column: the upper bed's level and the side it is on. */
     record Fall(int top, Direction from) {
     }
 
-    /** The highest bed among the neighbours upstream 2+ above this one (this column takes their fall), or null. */
+    /** The highest bed among the neighbours upstream above this one (this column takes their fall), or null. */
     static Fall cascadeIn(Network net, int x, int z, Bed b) {
         Fall f = null;
         for (Direction d : Direction.Plane.HORIZONTAL) {
             Bed n = bedAt(net, x + d.getStepX(), z + d.getStepZ());
-            if (n != null && n.y >= b.y + 2 && towards(n.seg, d.getOpposite()) && (f == null || n.y > f.top)) f = new Fall(n.y, d);
+            if (n != null && n.y > b.y && towards(n.seg, d.getOpposite()) && (f == null || n.y > f.top)) f = new Fall(n.y, d);
         }
         return f;
     }

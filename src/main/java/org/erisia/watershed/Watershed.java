@@ -494,7 +494,8 @@ public final class Watershed {
         BlockState host = level.getBlockState(p);
         if (host.is(Registry.STREAM_BED.get()) || host.hasBlockEntity() || !host.getFluidState().isEmpty()
             || !host.isCollisionShapeFullBlock(level, p)) return;
-        if (Shaper.rocky(host)) host = Blocks.GRAVEL.defaultBlockState();   // (Baughn: carving bare stone looked wrong)
+        if (Shaper.rocky(host) || host.is(net.minecraft.tags.BlockTags.SNOW) || host.is(net.minecraft.tags.BlockTags.ICE))
+            host = Blocks.GRAVEL.defaultBlockState();   // (Baughn: carving bare stone looked wrong; a groove in snow too)
         level.setBlock(p, Registry.STREAM_BED.get().defaultBlockState(), 2 | 16);
         float[] arr = new float[pieces.size()];
         for (int i = 0; i < arr.length; i++) arr[i] = pieces.get(i);
@@ -667,10 +668,10 @@ public final class Watershed {
                     changed++;
                     top = yb;
                     Shaper.Fall fall = yb == pb.y() ? Shaper.cascadeIn(network, x, z, pb) : null;
-                    if (fall != null) {   // (under a drop of 2+: a bed on gravel, the falling water above it)
+                    if (fall != null) {   // (under a drop: a bed, on gravel under 2+, the falling water above it)
                         java.util.List<Float> fp = new java.util.ArrayList<>(pieces);
                         if (fp.isEmpty()) clip(widest(segs, x, z), x, z, fp);
-                        level.setBlock(new BlockPos(x, yb, z), Blocks.GRAVEL.defaultBlockState(), 2 | 16);
+                        if (fall.top() - yb >= 2) level.setBlock(new BlockPos(x, yb, z), Blocks.GRAVEL.defaultBlockState(), 2 | 16);
                         streamBed(level, x, yb, z, fp);
                         Shaper.fall(level, x, yb, z, fall, fp);
                         continue;
