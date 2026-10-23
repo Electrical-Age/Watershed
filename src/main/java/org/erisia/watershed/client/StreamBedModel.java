@@ -154,19 +154,15 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             }
         }
         BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
-        for (int px = 0; px < 16; px++) {
-            int pz = 0;
-            while (pz < 16) {
-                boolean g = at(m, px, pz);
-                int z0 = pz;
-                while (pz < 16 && at(m, px, pz) == g) pz++;
-                float x0 = px / 16f, x1 = (px + 1) / 16f, za = z0 / 16f, zb = pz / 16f;
-                if (!g) {
-                    if (top != null) box(q, qb, top, Direction.UP, x0, 1, za, x1, 1, zb, true);
-                } else if (top != null)
-                    box(q, qb, top, Direction.UP, x0, floor, za, x1, floor, zb, false);   // (the groove's floor)
-            }
-        }
+        // the top and the groove's floor a pixel a quad: strips of different lengths side by side met in T-junctions, whose
+        // cracks showed as dotted black lines (AdventurAgent's 'teeth')
+        if (top != null)
+            for (int px = 0; px < 16; px++)
+                for (int pz = 0; pz < 16; pz++) {
+                    float x0 = px / 16f, x1 = (px + 1) / 16f, z0 = pz / 16f, z1 = (pz + 1) / 16f;
+                    if (!at(m, px, pz)) box(q, qb, top, Direction.UP, x0, 1, z0, x1, 1, z1, true);
+                    else box(q, qb, top, Direction.UP, x0, floor, z0, x1, floor, z1, false);
+                }
         // the water, where the flow reaches
         for (int px = 0; px < 16; px++) {
             int pz = 0;
