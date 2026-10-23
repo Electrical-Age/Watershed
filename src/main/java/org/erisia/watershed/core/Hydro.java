@@ -207,8 +207,8 @@ public final class Hydro {
      * From the routing and basins: lakes (the basins Basins.lake() calls lakes), their beds, spills, outlets, local
      * catchments and evaporation. climateRain, climateEvap: the coarse fields (mm/year), nc x nc of Climate.F cells.
      */
-    /** Block-column ground heights (the first air above the ground, as MOTION_BLOCKING_NO_LEAVES), by block index from
-     *  the domain's corner; Short.MIN_VALUE where unknown. */
+    /** Block-column ground heights (the y of the top ground block, as the routing's heights), by block index from the
+     *  domain's corner; Short.MIN_VALUE where unknown. Stages are in the same units: water stands in blocks y <= stage. */
     public interface Columns {
         int get(int bx, int bz);
     }
@@ -219,8 +219,8 @@ public final class Hydro {
     }
 
     /**
-     * ... with the block columns (cols), the stage tables count real columns, 1 m² each, wet from the first air above
-     * their ground up (AdventurAgent: from the cells' smoothed lowest heights the area came out ~3x the water's blocks,
+     * ... with the block columns (cols), the stage tables count real columns, 1 m² each, wet from a block above their
+     * ground up (AdventurAgent: from the cells' smoothed lowest heights the area came out ~3x the water's blocks,
      * and the bed 1.5 blocks too low).
      */
     public static Hydro build(int n, int half, float[] h, Routing r, Basins b, float[] runoff, double[] climateRain,
@@ -299,7 +299,7 @@ public final class Hydro {
                 for (int dz = 0; dz < Cells.CELL; dz++)
                     for (int dx = 0; dx < Cells.CELL; dx++) {
                         int v = cols.get(cx * Cells.CELL + dx, cz * Cells.CELL + dz);
-                        if (v != Short.MIN_VALUE && v < bed[L]) bed[L] = v;
+                        if (v != Short.MIN_VALUE && v + 1 < bed[L]) bed[L] = v + 1;
                     }
                 if (bed[L] == Float.MAX_VALUE) bed[L] = h[i];
             }
@@ -321,7 +321,7 @@ public final class Hydro {
             for (int dz = 0; dz < Cells.CELL; dz++)
                 for (int dx = 0; dx < Cells.CELL; dx++) {
                     int v = cols.get(cx * Cells.CELL + dx, cz * Cells.CELL + dz);
-                    double g = v == Short.MIN_VALUE ? h[i] : v;
+                    double g = (v == Short.MIN_VALUE ? h[i] : v) + 1;   // (heights are the ground block's y: wet from a block above it)
                     if (g >= spill[L] + STEP) continue;   // (above the spill: never wet)
                     int k = (int) Math.ceil((g - bed[L]) / STEP);
                     hist[L][Math.max(0, Math.min(hist[L].length - 1, k))]++;

@@ -260,20 +260,18 @@ public final class Lakes {
         return wsum > 0 ? sum / wsum / MEAN_LEVEL : 1;
     }
 
-    /**
-     * The highest water block for a water surface at stage s: block y holds water when it's more than half under the
-     * surface (a block at y fills y..y+1; heights are surfaces, as the heightmap's first air above the ground).
-     * AdventurAgent: with floor(s) the water stood a block higher than the model's lake.
-     */
+    /** The highest water block at stage s: stages are in the heights' units (a ground block's y), so water stands in
+     *  blocks y <= s, as the painter always did; the stage tables count a column wet from a block above its ground
+     *  (AdventurAgent found the tables a block low). */
     static int topOf(double s) {
-        return (int) Math.floor(s - 0.5);
+        return (int) Math.floor(s);
     }
 
     /** New tops (with a 0.3 block hysteresis round each step) and their loaded chunks queued. */
     static void applyTops(ServerLevel level, double[] st) {
         for (int i = 0; i < st.length; i++) {
             int cur = top[i], nt = cur;
-            double s = st[i] - 0.5;   // (in topOf's terms)
+            double s = st[i];
             if (s >= cur + 1.3) nt = (int) Math.floor(s - 0.3);
             else if (s < cur - 0.3) nt = (int) Math.floor(s + 0.3);
             if (nt == cur) continue;
