@@ -10,7 +10,17 @@ import java.util.List;
  * block-resolution lines.
  */
 public final class NetCells {
-    public static final float MIN_Q = 0.01f;   // (a 4-pixel trickle: w = 2.5 sqrt(0.01) = 0.25 blocks)
+    /**
+     * The channel threshold: cells with at least this flow (m³ per game second) carry a stream. 0.01 is a 4-pixel
+     * trickle (w = 2.5 sqrt(0.01) = 0.25 blocks); Baughn chose 0.03 for buildable land (about half the stream length of
+     * 0.01; tools/hydro/density.py). Set from the server config before a compute.
+     */
+    public static volatile float channelQ = 0.03f;
+    /**
+     * Spring chains (first-order streams with no channel or lake upstream) shorter than this (blocks) are dropped,
+     * repeatedly, so short stubs don't chop up fields (Argon's review: prune first-order links under 80-120 blocks).
+     */
+    public static volatile int minSpring = 96;
     public final int n, half;
     public long[] lakeKeys;
     public float[] lakeLevels;
@@ -66,9 +76,10 @@ public final class NetCells {
             out.lakeLevels[i] = lv[ord[i]];
         }
         Arrays.sort(out.marshKeys);
-        // channels: cells with Q >= MIN_Q, outside lakes and outlets; chains between heads (not exactly one channel donor)
+        // channels: cells with Q >= channelQ, outside lakes and outlets; chains between heads (not exactly one channel donor)
+        float minQ = channelQ;
         boolean[] ch = new boolean[nn];
-        for (int i = 0; i < nn; i++) ch[i] = r.q[i] >= MIN_Q && !Float.isNaN(p.height[i]) && p.outlet[i] == 0 && !lakeCell[i];
+        for (int i = 0; i < nn; i++) ch[i] = r.q[i] >= minQ && !Float.isNaN(p.height[i]) && p.outlet[i] == 0 && !lakeCell[i];
         int[] up = new int[nn];
         for (int i = 0; i < nn; i++) {
             int d = r.recv[i];
@@ -107,7 +118,88 @@ public final class NetCells {
             out.widths.add(w);
             out.springs.add(up[hd] == 0 && lakeDonor[hd] < 0);
         }
+        out.prune(n);
         return out;
+    }
+
+    /**
+     * Drops streams shorter than minSpring from their spring: spring chains first; a chain whose upstream chains were all
+     * dropped becomes a spring itself (and tapers in), and goes too if it and the longest stream dropped above it are
+     * together shorter. Chains leaving lakes stay.
+     */
+    void prune(int n) {
+        int nc = chains.size();
+        double min = minSpring;
+        if (min <= 0 || nc == 0) return;
+        // chains flowing into each chain: those whose last cell is its head (lake-led chains: head = their second cell)
+        java.util.Map<Integer, Integer> byHead = new java.util.HashMap<>();
+        boolean[] lakeLed = new boolean[nc];
+        for (int c = 0; c < nc; c++) {
+            int[] chn = chains.get(c);
+            lakeLed[c] = !springs.get(c) && chn.length > 2 && isLakeLed(c);
+            byHead.put(lakeLed[c] ? chn[1] : chn[0], c);
+        }
+        int[] inflow = new int[nc];
+        int[] down = new int[nc];
+        Arrays.fill(down, -1);
+        for (int c = 0; c < nc; c++) {
+            int[] chn = chains.get(c);
+            Integer d = byHead.get(chn[chn.length - 1]);
+            if (d != null && d != c) {
+                down[c] = d;
+                inflow[d]++;
+            }
+        }
+        boolean[] spring = new boolean[nc], gone = new boolean[nc];
+        double[] upLen = new double[nc];   // the longest dropped stream above a chain (its spring is that far upstream)
+        java.util.ArrayDeque<Integer> work = new java.util.ArrayDeque<>();
+        for (int c = 0; c < nc; c++) {
+            spring[c] = springs.get(c) || (inflow[c] == 0 && !lakeLed[c]);
+            if (spring[c]) work.add(c);
+        }
+        while (!work.isEmpty()) {
+            int c = work.poll();
+            double len = upLen[c] + length(chains.get(c), n);
+            if (gone[c] || len >= min) continue;
+            gone[c] = true;
+            int d = down[c];
+            if (d >= 0) upLen[d] = Math.max(upLen[d], len);
+            if (d >= 0 && --inflow[d] == 0 && !lakeLed[d]) {
+                spring[d] = true;
+                work.add(d);
+            }
+        }
+        List<int[]> kc = new ArrayList<>();
+        List<float[]> kw = new ArrayList<>();
+        List<Boolean> ks = new ArrayList<>();
+        for (int c = 0; c < nc; c++) {
+            if (gone[c]) continue;
+            kc.add(chains.get(c));
+            kw.add(widths.get(c));
+            ks.add(spring[c]);
+        }
+        chains.clear();
+        chains.addAll(kc);
+        widths.clear();
+        widths.addAll(kw);
+        springs.clear();
+        springs.addAll(ks);
+    }
+
+    /** Does chain c start inside a lake (a lake's outflow)? */
+    private boolean isLakeLed(int c) {
+        int h = chains.get(c)[0];
+        return !Float.isNaN(lakeLevel(h % n, h / n));
+    }
+
+    /** A chain's length in blocks, cell centre to cell centre (its last cell is the next chain's head). */
+    static double length(int[] chain, int n) {
+        double l = 0;
+        for (int k = 0; k + 1 < chain.length; k++) {
+            int a = chain[k], b = chain[k + 1];
+            l += Math.hypot(a % n - b % n, a / n - b / n) * Cells.CELL;
+        }
+        return l;
     }
 
     /** The lake level over cell (cx, cz), or NaN. */

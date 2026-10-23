@@ -65,6 +65,8 @@ public final class Offline {
                 rift.add(NetCells.key(Integer.parseInt(p[0]), Integer.parseInt(p[1])));
             }
         }
+        NetCells.channelQ = Float.parseFloat(System.getProperty("watershed.q", Float.toString(NetCells.channelQ)));
+        NetCells.minSpring = Integer.getInteger("watershed.minSpring", NetCells.minSpring);
         Result r = run(c, table, watery, rift, 20261021L, msg -> System.err.println(msg));
         long t1 = System.currentTimeMillis();
         System.err.printf("pipeline %d ms%n", t1 - t0);
@@ -72,6 +74,7 @@ public final class Offline {
         Npy.write(out.resolve("filled.npy"), c.n, r.routing.filled);
         Npy.write(out.resolve("q.npy"), c.n, r.routing.q);
         Npy.write(out.resolve("height.npy"), c.n, r.prep.height);
+        writeChains(out.resolve("chains.bin"), r.net, r.routing.q, half);
         if (Files.exists(dir.resolve("blockh.npy"))) {
             java.nio.ShortBuffer H = shortsRaw(dir.resolve("blockh.npy"));
             int N = 2 * half;
@@ -125,6 +128,25 @@ public final class Offline {
             System.err.printf("seams: %d pins, %d with a gap, %d turning over 20 deg, mean turn %.1f deg%n", (int) seam[0], (int) seam[1],
                 (int) seam[2], seam[3] / Math.max(1, seam[0]));
         }
+    }
+
+    /** The chains as straight segments between cell centres, in network.bin's layout (WSH1; for tools/hydro/density.py). */
+    static void writeChains(Path p, NetCells net, float[] q, int half) throws IOException {
+        int ns = 0;
+        for (int[] ch : net.chains) ns += ch.length - 1;
+        ByteBuffer ob = ByteBuffer.allocate(16 + ns * 24).order(ByteOrder.LITTLE_ENDIAN);
+        ob.put(new byte[]{'W', 'S', 'H', '1'}).putInt(half).putInt(Cells.CELL).putInt(ns);
+        for (int ci = 0; ci < net.chains.size(); ci++) {
+            int[] ch = net.chains.get(ci);
+            float[] w = net.widths.get(ci);
+            for (int k = 0; k + 1 < ch.length; k++) {
+                int a = ch[k], b = ch[k + 1];
+                ob.putFloat((a % net.n) * Cells.CELL - half + 2f).putFloat((a / net.n) * Cells.CELL - half + 2f)
+                    .putFloat((b % net.n) * Cells.CELL - half + 2f).putFloat((b / net.n) * Cells.CELL - half + 2f)
+                    .putFloat(w[k]).putFloat(q[a]);
+            }
+        }
+        Files.write(p, ob.array());
     }
 
     public record Result(Climate climate, Prep prep, Routing routing, Basins basins, NetCells net) {

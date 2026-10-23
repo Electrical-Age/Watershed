@@ -57,7 +57,8 @@ public final class Watershed {
     /** Exclusion radius round each logout position (blocks). */
     static final double RADIUS = 96;
 
-    public Watershed(IEventBus modBus) {
+    public Watershed(IEventBus modBus, net.neoforged.fml.ModContainer container) {
+        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.LOCAL, Config.SPEC);
         Registry.register(modBus);
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, Watershed::started);
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
@@ -138,6 +139,7 @@ public final class Watershed {
         } catch (IOException ex) {
             LOG.warn("Watershed: ignore-players.txt", ex);
         }
+        Config.apply();
         compute = new Compute(server, server.overworld(), dir, domainHalf(server), ignore, RADIUS);
         Thread t = new Thread(compute, "Watershed-compute");
         t.setDaemon(true);
