@@ -75,7 +75,7 @@ public class StreamBedEntity extends BlockEntity {
         if (level != null && level.isClientSide()) {
             CLIENT.add(this);
             requestModelDataUpdate();
-            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_IMMEDIATE);
+            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);   // (not immediate: a chunk of beds hitched)
         }
     }
 

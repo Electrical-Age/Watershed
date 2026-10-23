@@ -130,39 +130,44 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 continue;
             }
             box(q, qb, src, d, 0, 0, 0, 1, floor, 1, true);
+            boolean bedNext = level.getBlockState(pos.relative(d)).getBlock() instanceof org.erisia.watershed.StreamBedBlock;
             for (int i = 0; i < 16; i++) {
                 int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
-                if (at(m, px, pz)) continue;
-                float a0 = i / 16f, a1 = (i + 1) / 16f;
-                if (d.getAxis() == Direction.Axis.X) box(q, qb, src, d, 0, floor, a0, 1, 1, a1, true);
-                else box(q, qb, src, d, a0, floor, 0, a1, 1, 1, true);
+                float a0 = i / 16f, a1 = (i + 1) / 16f, top1 = 1;
+                if (at(m, px, pz)) {
+                    if (bedNext) continue;   // (the groove goes on into the next bed)
+                    top1 = at(wm, px, pz) ? WATER : 1;   // (closed; where water runs, up to its surface, which spills over)
+                }
+                if (d.getAxis() == Direction.Axis.X) box(q, qb, src, d, 0, floor, a0, 1, top1, a1, !at(m, px, pz));
+                else box(q, qb, src, d, a0, floor, 0, a1, top1, 1, !at(m, px, pz));
             }
         }
         // over a ledge (AdventurAgent: the groove stopped at a 1-block step): where the groove leaves the block on a side
-        // whose neighbour isn't solid, the water falls down that side face to the block's foot (the bed below)
+        // whose neighbour isn't solid, the water falls down that side to the bed below: a sheet FALL thick (Baughn: a flat
+        // quad had no depth and left its edges open), its outer face, its two ends and its top, down to the lower bed's
+        // water. Where a groove reaches a side whose neighbour isn't a stream bed (no groove goes on), the side is closed
+        // above the floor (to the water's height where it falls), else you saw under the water (Baughn)
+        boolean[][] falls = new boolean[4][16];
         for (Direction d : Direction.Plane.HORIZONTAL) {
             BlockPos np = pos.relative(d);
             BlockState ns = level.getBlockState(np);
             if (ns.isSolidRender() || !ns.getFluidState().isEmpty()) continue;   // (into a stream or lake: no fall)
+            boolean[] f = falls[d.get2DDataValue()];
             for (int i = 0; i < 16; i++) {
                 int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
                 int ox = px + d.getStepX(), oz = pz + d.getStepZ();
-                if (!at(wm, px, pz) || !at(m, ox, oz) || !downstream(pieces, d)) continue;   // (AdventurAgent: a fall where the bed rose read as water climbing)
-                float a0 = i / 16f, a1 = (i + 1) / 16f, e = 0.004f;
-                q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);
-                if (d.getAxis() == Direction.Axis.X) {
-                    float x = d == Direction.EAST ? 1 + e : -e;
-                    q.setCubeFace(d, x, 0, a0, x, WATER, a1);
-                } else {
-                    float z = d == Direction.SOUTH ? 1 + e : -e;
-                    q.setCubeFace(d, a0, 0, z, a1, WATER, z);
-                }
-                q.bakeUvsFromPosition();
-                q.setAmbientOcclusion(false);
-                qb.addUnculledFace(q.toBakedQuad());
+                f[i] = at(wm, px, pz) && at(m, ox, oz) && downstream(pieces, d);   // (AdventurAgent: a fall where the bed rose read as water climbing)
             }
-        }
-        BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
+            for (int i = 0; i < 16; ) {
+                if (!f[i]) {
+                    i++;
+                    continue;
+                }
+                int i0 = i;
+                while (i < 16 && f[i]) i++;
+                fall(q, qb, d, i0 / 16f, i / 16f);
+            }
+        }        BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
         for (int px = 0; px < 16; px++) {
             int pz = 0;
             while (pz < 16) {
@@ -205,6 +210,25 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                     if (!at(m, px, pz + 1)) wall(q, qb, side, Direction.NORTH, x0, z1, x1, z1, floor);
                 }
         parts.add(new SimpleModelWrapper(qb.build(), true, particle));
+    }
+
+    /** A fall's thickness out from the block's side (blocks). */
+    static final float FALL = 2 / 16f;
+
+    /** The falling sheet off side d over a0..a1 along it: outer face, both ends and its top, down to the bed below. */
+    void fall(MutableQuad q, QuadCollection.Builder qb, Direction d, float a0, float a1) {
+        float y0 = WATER - 1, y1 = WATER;
+        float n0 = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : -FALL, n1 = n0 + FALL;
+        boolean x = d.getAxis() == Direction.Axis.X;
+        float x0 = x ? n0 : a0, x1 = x ? n1 : a1, z0 = x ? a0 : n0, z1 = x ? a1 : n1;
+        Direction e0 = x ? Direction.NORTH : Direction.WEST, e1 = x ? Direction.SOUTH : Direction.EAST;
+        for (Direction f : new Direction[]{d, e0, e1, Direction.UP}) {
+            q.reset().setSprite(f == Direction.UP ? water : flow, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);
+            q.setCubeFace(f, new org.joml.Vector3f(x0, y0, z0), new org.joml.Vector3f(x1, y1, z1));
+            q.bakeUvsFromPosition();
+            q.setAmbientOcclusion(false);
+            qb.addUnculledFace(q.toBakedQuad());
+        }
     }
 
     /** Does a piece run out of the block towards side d (its direction, x1 to x2, is downstream)? */

@@ -72,7 +72,9 @@ public final class ClientWeather {
         synchronized (org.erisia.watershed.StreamBedEntity.CLIENT) {
             list = new java.util.ArrayList<>(org.erisia.watershed.StreamBedEntity.CLIENT);
         }
-        int n = 0;
+        // re-mesh each section once, in the background (Baughn: an immediate update per bed, 27 sections each, hitched
+        // the frame 100-150 ms every second or two)
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet sections = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
         for (var be : list) {
             if (be.isRemoved() || be.getLevel() != mc.level) {
                 org.erisia.watershed.StreamBedEntity.CLIENT.remove(be);
@@ -83,9 +85,10 @@ public final class ClientWeather {
             if (step == be.wetStep) continue;
             be.wetStep = step;
             be.requestModelDataUpdate();
-            mc.level.sendBlockUpdated(p, be.getBlockState(), be.getBlockState(), net.minecraft.world.level.block.Block.UPDATE_IMMEDIATE);
-            if (++n >= 256) break;   // (the rest next second)
+            sections.add(net.minecraft.core.SectionPos.asLong(p));
         }
+        for (long sp : sections)
+            mc.levelExtractor.setSectionDirty(net.minecraft.core.SectionPos.x(sp), net.minecraft.core.SectionPos.y(sp), net.minecraft.core.SectionPos.z(sp));
     }
 
     /** The streams' wetness at block (x, z) (mean 1), from the feed's grid, bilinear; 1 without a feed. */

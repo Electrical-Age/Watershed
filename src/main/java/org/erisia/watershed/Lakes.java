@@ -303,6 +303,17 @@ public final class Lakes {
         if (hy != null && syncQueued.add(k)) syncQueue.add(k);
     }
 
+    /** Per lake: in an ice or snow biome (at its bed's point), so it has no water (Watershed.frozen). */
+    static final java.util.Map<Integer, Boolean> frozenLakes = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static boolean frozen(ServerLevel level, int l) {
+        return frozenLakes.computeIfAbsent(l, k -> {
+            Hydro.Lake lk = hy.lakes[k];
+            int bx = lk.cx() * Cells.CELL - hy.half, bz = lk.cz() * Cells.CELL - hy.half;
+            return Watershed.frozen(level, bx, (int) Math.floor(lk.spill()) + 1, bz);
+        });
+    }
+
     static boolean waterPlant(BlockState s) {
         return s.is(Blocks.SEAGRASS) || s.is(Blocks.TALL_SEAGRASS) || s.is(Blocks.KELP) || s.is(Blocks.KELP_PLANT);
     }
@@ -322,6 +333,7 @@ public final class Lakes {
                 Hydro.Lake lk = hy.lakes[l];
                 int t = waterTop(l), ceil = (int) Math.floor(lk.spill()) + 1, bed = (int) Math.floor(lk.bed()) - 2;
                 if (Watershed.inStructure(boxes, x, t, z)) continue;
+                if (frozen(level, l)) t = bed - 1;   // (a lake in an ice or snow biome: none, its water taken out, Baughn)
                 for (int y = Math.max(t + 1, bed); y <= ceil; y++) {
                     BlockState s = level.getBlockState(p.set(x, y, z));
                     if (s.is(Blocks.WATER) && s.getFluidState().isSource() || waterPlant(s) || s.is(Blocks.ICE) && y == t + 1) {

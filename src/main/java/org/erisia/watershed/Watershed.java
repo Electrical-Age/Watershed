@@ -223,6 +223,7 @@ public final class Watershed {
             LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
             if (c == null) continue;
             capLakes(level, c, structureBoxes(level, c));
+            thaw(level, c);
             if (Lakes.active()) Lakes.loaded(c);
             else drain(level, c);
         }
@@ -574,6 +575,25 @@ public final class Watershed {
         if (n > 0) c.markUnsaved();
     }
 
+    /** A painted chunk's stream beds in ice or snow biomes (painted before Baughn ruled them out) back to their ground. */
+    static void thaw(ServerLevel level, LevelChunk c) {
+        List<BlockPos> beds = new java.util.ArrayList<>();
+        for (var be : c.getBlockEntities().values())
+            if (be instanceof StreamBedEntity sb && frozen(level, sb.getBlockPos().getX(), sb.getBlockPos().getY() + 1, sb.getBlockPos().getZ()))
+                beds.add(sb.getBlockPos());
+        for (BlockPos p : beds)
+            if (level.getBlockEntity(p) instanceof StreamBedEntity sb)
+                level.setBlock(p, sb.host != null ? sb.host : Blocks.DIRT.defaultBlockState(), 2 | 16);
+        if (!beds.isEmpty()) c.markUnsaved();
+    }
+
+    /** Cold enough for snow here (an ice or snow biome): no streams or lakes at all (Baughn: a lake up there froze; there
+     *  shouldn't be one). */
+    static boolean frozen(ServerLevel level, int x, int y, int z) {
+        BlockPos p = new BlockPos(x, y, z);
+        return level.getBiome(p).value().coldEnoughToSnow(p, level.getSeaLevel());
+    }
+
     /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
     static void paint(ServerLevel level, LevelChunk c) {
         painted.add(c.getPos().pack());
@@ -592,6 +612,7 @@ public final class Watershed {
                 // not into structures (AdventurAgent: a marsh flooded a desert village's plaza): no water where any
                 // structure has a piece at the ground or just above it
                 if (inStructure(boxes, x, top, z)) continue;
+                if (frozen(level, x, top + 1, z)) continue;   // (ice and snow biomes: dry)
                 if (Lakes.active() && Lakes.lakeAt(x, z) >= 0) continue;   // (the lakes' own: Lakes.syncChunk, below)
                 float lv = network.lakeLevel(x, z);
                 if (!Float.isNaN(lv) && waterTop(network.lakeAt(x, z), lv) <= top && (int) Math.floor(lv) > top) continue;   // (a lowered lake's dry bed)
