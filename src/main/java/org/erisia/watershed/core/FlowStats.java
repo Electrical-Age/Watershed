@@ -26,14 +26,33 @@ public final class FlowStats {
         System.arraycopy(p, 0, p99, 0, p.length);
     }
 
+    /** At one place, width grows as flow^WIDTH_EXP (Leopold & Maddock's at-a-station geometry; depth and speed take
+     *  the rest): Baughn, "high flow also tends to move faster". */
+    public static final double WIDTH_EXP = 0.26;
+
+    /** A stream's bed width (blocks) for mean flow q (m³/s): the mean width 2.5 sqrt(q), widened to its p99 flow. */
+    public static double bedWidth(double q) {
+        return 2.5 * Math.sqrt(q) * Math.pow(MEASURED.factor(q / RUNOFF), WIDTH_EXP);
+    }
+
+    /** The mean flow of a bed bedWidth wide (bedWidth inverted, by bisection in log q). */
+    public static double meanFlow(double bedWidth) {
+        double lo = Math.log(1e-9), hi = Math.log(1e6);
+        for (int i = 0; i < 60; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (bedWidth(Math.exp(mid)) < bedWidth) lo = mid;
+            else hi = mid;
+        }
+        return Math.exp(0.5 * (lo + hi));
+    }
+
     /**
-     * How wide a stream's water runs in its bed (0..1 of the bed) when its catchment's wetness is w (mean 1): the bed
-     * is sized for the bed's flow at its p99 (Baughn), width goes as sqrt(flow). bedWidth in blocks; the bed's flow
-     * from it as the painter's 2.5 sqrt(q).
+     * How wide a stream's water runs in its bed (0..1 of the bed) when its catchment's wetness is w (mean 1): the bed is
+     * its p99 width (Baughn), the water (flow / p99)^WIDTH_EXP of it: ~40 % of a brook's bed on an average day.
      */
     public static double waterWidth(double bedWidth, double w) {
-        double q = Math.pow(bedWidth / 2.5, 2), f = MEASURED.factor(q / RUNOFF);
-        return Math.sqrt(Math.max(0, Math.min(1, w / f)));
+        double f = MEASURED.factor(meanFlow(bedWidth) / RUNOFF);
+        return Math.max(0, Math.min(1, Math.pow(Math.max(0, w) / f, WIDTH_EXP)));
     }
 
     /** The reservoir lag (game seconds) of a catchment of area a (m²): as Hydro's, at the streams' pace. */

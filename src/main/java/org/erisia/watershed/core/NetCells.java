@@ -101,7 +101,8 @@ public final class NetCells {
             if (len < 2) continue;
             int[] chain = Arrays.copyOf(buf, len);
             float[] w = new float[len];
-            for (int k = 0; k < len; k++) w[k] = (float) (2.5 * Math.sqrt(r.q[chain[k]]));
+            // beds sized for the p99 flow (Baughn): the mean width widened by (p99 / mean)^0.26 (FlowStats)
+            for (int k = 0; k < len; k++) w[k] = (float) FlowStats.bedWidth(r.q[chain[k]]);
             out.chains.add(chain);
             out.widths.add(w);
             out.springs.add(up[hd] == 0 && lakeDonor[hd] < 0);

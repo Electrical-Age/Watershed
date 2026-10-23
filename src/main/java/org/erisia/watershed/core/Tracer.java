@@ -251,12 +251,14 @@ public final class Tracer {
             int j = kk[q], j2 = kk[q + 1];
             double sm = (s[j] + s[j2]) / 2, wv = widthAt(w, arcC, sm);
             if (spring && sm < SPRING) wv *= 0.33 + 0.67 * sm / SPRING;
+            // a little wider and narrower along the way (Baughn: "randomise it a bit"): ±25 %, smooth over ~20 blocks
+            wv *= 1 + 0.25 * wobble(0.5 * (fin[j][0] + fin[j2][0]), 0.5 * (fin[j][1] + fin[j2][1]));
             out[o0 + 6 * q] = (float) fin[j][0];
             out[o0 + 6 * q + 1] = (float) fin[j][1];
             out[o0 + 6 * q + 2] = (float) fin[j2][0];
             out[o0 + 6 * q + 3] = (float) fin[j2][1];
             out[o0 + 6 * q + 4] = (float) wv;
-            out[o0 + 6 * q + 5] = (float) Math.pow(wv / 2.5, 2);
+            out[o0 + 6 * q + 5] = (float) FlowStats.meanFlow(wv);
         }
         return out;
     }
@@ -407,5 +409,24 @@ public final class Tracer {
         int[] toArray() {
             return Arrays.copyOf(a, n);
         }
+    }
+
+    /** Smooth value noise in -1..1 over block coordinates, ~20 blocks across a bump (deterministic: the world's beds). */
+    static double wobble(double x, double z) {
+        double fx = x / 20, fz = z / 20;
+        int x0 = (int) Math.floor(fx), z0 = (int) Math.floor(fz);
+        double u = fx - x0, v = fz - z0;
+        u = u * u * (3 - 2 * u);
+        v = v * v * (3 - 2 * v);
+        double a = hash(x0, z0), b = hash(x0 + 1, z0), c = hash(x0, z0 + 1), d = hash(x0 + 1, z0 + 1);
+        return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+    }
+
+    static double hash(int x, int z) {
+        long h = x * 0x9E3779B97F4A7C15L ^ z * 0xC2B2AE3D27D4EB4FL;
+        h ^= h >>> 31;
+        h *= 0xBF58476D1CE4E5B9L;
+        h ^= h >>> 29;
+        return ((h >>> 11) * 0x1.0p-53) * 2 - 1;
     }
 }
