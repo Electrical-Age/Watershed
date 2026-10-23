@@ -310,7 +310,8 @@ public final class Watershed {
                 BlockState g = level.getBlockState(new BlockPos(x, top, z));
                 StringBuilder sb = new StringBuilder("(" + x + "," + z + ") hm " + hm + " ground " + top + " " + g + " full "
                     + g.isCollisionShapeFullBlock(level, new BlockPos(x, top, z)) + "; excluded " + network.excluded(x + 0.5, z + 0.5)
-                    + "; lake " + network.lakeLevel(x, z) + "; marsh " + network.marsh(x, z) + "; painted " + painted.contains(ch.getPos().pack()));
+                    + "; lake " + network.lakeLevel(x, z) + "; marsh " + network.marsh(x, z) + "; painted " + painted.contains(ch.getPos().pack())
+                    + "; biome " + level.getBiome(new BlockPos(x, top + 1, z)).unwrapKey().map(k -> k.identifier().toString()).orElse("?") + " frozen " + frozen(level, x, top + 1, z));
                 for (var st : level.structureManager().startsForStructure(ch.getPos().x(), ch.getPos().z(), s0 -> true)) {
                     sb.append("; structure ").append(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.STRUCTURE)
                         .getKey(st.getStructure())).append(" ").append(st.getPieces().size()).append(" pieces ").append(st.getBoundingBox())
@@ -591,7 +592,11 @@ public final class Watershed {
      *  shouldn't be one). */
     static boolean frozen(ServerLevel level, int x, int y, int z) {
         BlockPos p = new BlockPos(x, y, z);
-        return level.getBiome(p).value().coldEnoughToSnow(p, level.getSeaLevel());
+        if (level.getBiome(p).value().coldEnoughToSnow(p, level.getSeaLevel())) return true;
+        // snowy ground in a biome that isn't (Terralith's rocky mountains: AdventurAgent found streams down their snow)
+        BlockState g = level.getBlockState(p.below()), a = level.getBlockState(p);
+        if (g.getBlock() instanceof StreamBedBlock && level.getBlockEntity(p.below()) instanceof StreamBedEntity sb && sb.host != null) g = sb.host;
+        return g.is(net.minecraft.tags.BlockTags.SNOW) || g.is(net.minecraft.tags.BlockTags.ICE) || a.is(Blocks.SNOW) || a.is(Blocks.POWDER_SNOW);
     }
 
     /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
