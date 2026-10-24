@@ -70,7 +70,7 @@ final class LakeReservoirs {
         }
         cellsInChunk = m;
         cellsTotal = tot;
-        String st = stamp(h), prefix = "watershed:" + st + "/";
+        String st = "v2-" + stamp(h), prefix = "watershed:" + st + "/";
         ReservoirData data = ReservoirData.get(level);
         int dropped = data.removeKeyed(k -> k.startsWith("watershed:") && !k.startsWith(prefix));
         Reservoir[] rs = new Reservoir[h.lakes.length];
@@ -79,7 +79,9 @@ final class LakeReservoirs {
             Reservoir r = data.byKey(prefix + l);
             if (r == null) {
                 Hydro.Lake lk = h.lakes[l];
-                int minY = (int) Math.floor(lk.bed()), maxY = (int) Math.floor(lk.spill()) + 1;
+                // (up to the spill's block: water above it runs off; with the block over it too the reservoir held a
+                // layer more than the lake, and its surface sat half a block under the lake's stage)
+                int minY = (int) Math.floor(lk.bed()), maxY = (int) Math.floor(lk.spill());
                 int[] area = new int[Math.max(1, maxY - minY + 1)];
                 for (int y = minY; y <= maxY; y++) area[y - minY] = (int) Math.round(lk.areaAt(y + 0.5));
                 CompoundTag spec = new CompoundTag();
@@ -118,7 +120,7 @@ final class LakeReservoirs {
             // painted first: trees out, structures drowned (their doors, lights), so the cells are read from the lake's ground
             if (!Watershed.painted.contains(key) && Watershed.network != null) Watershed.paint(level, chunk);
             Hydro.Lake lk = h.lakes[lake];
-            int ceil = (int) Math.floor(lk.spill()) + 1, floor = (int) Math.floor(lk.bed()) - 2;
+            int ceil = (int) Math.floor(lk.spill()), floor = (int) Math.floor(lk.bed()) - 2;
             var boxes = Watershed.structureBoxes(level, chunk);
             BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
             int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
@@ -151,7 +153,7 @@ final class LakeReservoirs {
             int[] out = new int[height];
             for (int k = 0; k < height; k++) {
                 int y = minY + k;
-                if (y < (int) Math.floor(lk.bed()) || y > (int) Math.floor(lk.spill()) + 1) continue;
+                if (y < (int) Math.floor(lk.bed()) || y > (int) Math.floor(lk.spill())) continue;
                 out[k] = (int) Math.round(lk.areaAt(y + 0.5) * here / all);
             }
             return out;
