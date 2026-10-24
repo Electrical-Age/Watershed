@@ -337,14 +337,15 @@ public final class Lakes {
     }
 
     /**
-     * A structure's block as it is under a lake (Baughn 2026-10-24): torches, lanterns, candles and bamboo give way
-     * to water; whatever can be waterlogged is; the rest stays as it is (doors, which can't be).
+     * A structure's block as it is under a lake (Baughn 2026-10-24): torches, lanterns, candles, bamboo and doors give way
+     * to water, and so do doors (they can't be waterlogged); whatever can be waterlogged is; the rest stays.
      */
     static BlockState drowned(BlockState s) {
         if (s.is(net.minecraft.tags.BlockTags.CANDLES) || s.is(Blocks.TORCH) || s.is(Blocks.WALL_TORCH) || s.is(Blocks.SOUL_TORCH)
             || s.is(Blocks.SOUL_WALL_TORCH) || s.is(Blocks.LANTERN) || s.is(Blocks.SOUL_LANTERN) || s.is(Blocks.BAMBOO)
             || s.is(Blocks.REDSTONE_TORCH) || s.is(Blocks.REDSTONE_WALL_TORCH) || s.is(Blocks.CAMPFIRE) || s.is(Blocks.SOUL_CAMPFIRE)
-            || s.is(Blocks.COPPER_TORCH) || s.is(Blocks.COPPER_WALL_TORCH) || s.is(net.minecraft.tags.BlockTags.FIRE))
+            || s.is(Blocks.COPPER_TORCH) || s.is(Blocks.COPPER_WALL_TORCH) || s.is(net.minecraft.tags.BlockTags.FIRE)
+            || s.is(net.minecraft.tags.BlockTags.DOORS))   // (doors can't be waterlogged, so they go: Baughn)
             return Blocks.WATER.defaultBlockState();
         var wl = net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED;
         if (s.hasProperty(wl) && !s.getValue(wl)) return s.setValue(wl, true);
