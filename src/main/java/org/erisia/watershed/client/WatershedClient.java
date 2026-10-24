@@ -19,6 +19,13 @@ public final class WatershedClient {
             e.registerSpriteSet(Registry.GUST_DUST.get(), s -> new GustParticle.Provider(s, 0.05f, 0.004f, 50));
             e.registerSpriteSet(Registry.GUST_SNOW.get(), s -> new GustParticle.Provider(s, 0.06f, 0.008f, 70));
         });
+        // a lake's surface layer: water's textures and biome tint (LakeWaterFluid)
+        modBus.addListener(net.neoforged.neoforge.client.event.RegisterFluidModelsEvent.class, e -> e.register(
+            new net.minecraft.client.renderer.block.FluidModel.Unbaked(
+                new net.minecraft.client.resources.model.sprite.Material(net.minecraft.resources.Identifier.withDefaultNamespace("block/water_still")),
+                new net.minecraft.client.resources.model.sprite.Material(net.minecraft.resources.Identifier.withDefaultNamespace("block/water_flow")),
+                new net.minecraft.client.resources.model.sprite.Material(net.minecraft.resources.Identifier.withDefaultNamespace("block/water_overlay")),
+                net.neoforged.neoforge.client.fluid.FluidTintSources.water()), Registry.LAKE_WATER_FLUID));
         modBus.addListener(RegisterBlockStateModels.class, e -> {
             e.registerModel(StreamBedModel.ID, StreamBedModel.Unbaked.CODEC);
             e.registerModel(StreamFallModel.ID, StreamFallModel.Unbaked.CODEC);

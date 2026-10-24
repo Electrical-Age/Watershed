@@ -24,6 +24,14 @@ public final class Registry {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StreamBedEntity>> STREAM_BED_ENTITY =
         BLOCK_ENTITIES.register("stream_bed", () -> new BlockEntityType<>(StreamBedEntity::new, STREAM_BED.get(), STREAM_FALL.get()));
 
+    static final DeferredRegister<net.minecraft.world.level.material.Fluid> FLUIDS = DeferredRegister.create(Registries.FLUID, Watershed.MODID);
+    /** A lake's surface layer, 1-8 eighths (LakeWaterFluid; notes/hydro/RESERVOIR-PLAN.md). */
+    public static final DeferredHolder<net.minecraft.world.level.material.Fluid, LakeWaterFluid> LAKE_WATER_FLUID = FLUIDS.register("lake_water", LakeWaterFluid::new);
+    public static final DeferredBlock<LakeWaterBlock> LAKE_WATER = BLOCKS.registerBlock("lake_water", LakeWaterBlock::new,
+        p -> p.mapColor(net.minecraft.world.level.material.MapColor.WATER).replaceable().noCollision().strength(100f)
+            .pushReaction(net.minecraft.world.level.material.PushReaction.POPPED).noLootTable().liquid()
+            .sound(net.minecraft.world.level.block.SoundType.EMPTY));
+
     static final DeferredRegister<net.minecraft.core.particles.ParticleType<?>> PARTICLES = DeferredRegister.create(Registries.PARTICLE_TYPE, Watershed.MODID);
     static final DeferredRegister<net.minecraft.sounds.SoundEvent> SOUNDS = DeferredRegister.create(Registries.SOUND_EVENT, Watershed.MODID);
 
@@ -51,6 +59,7 @@ public final class Registry {
     }
 
     static void register(IEventBus modBus) {
+        FLUIDS.register(modBus);
         BLOCKS.register(modBus);
         BLOCK_ENTITIES.register(modBus);
         PARTICLES.register(modBus);
