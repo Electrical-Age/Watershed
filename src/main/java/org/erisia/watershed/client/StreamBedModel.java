@@ -276,7 +276,11 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                         BakedQuad src = face[d.get3DDataValue()];
                         if (src != null) box(q, qb, src, d, fx0, 0, fz0, fx1, y, fz1, true);
                         // the stream dips underground here: a dark mouth in the bank where the groove meets it
-                        if (bedPx && hole[d.get3DDataValue()]) mouth(q, qb, d, fx0, y, fz0, fx1, fz1);
+                        // (over the water only, arched: higher in the middle; AdventurAgent: a flat black slit across the
+                        // whole groove read as a seam from afar)
+                        float wf = at(wet, px, pz);
+                        if (bedPx && hole[d.get3DDataValue()] && wf >= 0)
+                            mouth(q, qb, d, fx0, y, fz0, fx1, fz1, Math.min(1, WATER + (1 + 4 * (float) Math.sqrt(wf)) / 16));
                     } else if (!bedPx || fl == GROUND) {
                         if (side != null) wall(q, qb, side, d, fx0, lo, fz0, fx1, y, fz1);   // (the bank)
                     } else flat(q, qb, floors[fl], d, fx0, lo, fz0, fx1, y, fz1);   // (a step in the bed)
@@ -322,12 +326,12 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         return s.is(org.erisia.watershed.Registry.STREAM_BED.get()) || s.is(org.erisia.watershed.Registry.STREAM_FALL.get());
     }
 
-    /** A mouth: the block's side plane over a groove pixel, from its floor to the top, dark, facing back into the bed. */
-    void mouth(MutableQuad q, QuadCollection.Builder qb, Direction d, float x0, float y, float z0, float x1, float z1) {
+    /** A mouth: the block's side plane over a water pixel, from its floor up to top, dark, facing back into the bed. */
+    void mouth(MutableQuad q, QuadCollection.Builder qb, Direction d, float x0, float y, float z0, float x1, float z1, float top) {
         q.reset().setSprite(particle, Transparency.NONE).setColor(0xFF161310);
         float e = 0.004f;   // (just inside the plane: the next block's own face may be drawn on it)
         float ox = -d.getStepX() * e, oz = -d.getStepZ() * e;
-        q.setCubeFace(d.getOpposite(), x0 + ox, y, z0 + oz, x1 + ox, 1, z1 + oz);
+        q.setCubeFace(d.getOpposite(), x0 + ox, y, z0 + oz, x1 + ox, top, z1 + oz);
         q.bakeUvsFromPosition();
         q.setAmbientOcclusion(false);
         q.setShadeOverride(Direction.UP);
