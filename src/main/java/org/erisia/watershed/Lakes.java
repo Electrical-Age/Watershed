@@ -396,7 +396,7 @@ public final class Lakes {
     static final int LEAF_REACH = 7;
 
     /** Each lake column in the chunk to its lake's top: water above it out (and water plants and ice), air below it
-     *  down to the bed filled; nothing else touched. Excluded columns and structures are left alone. */
+     *  down to the bed filled; nothing else touched. Excluded columns are left alone; structures drown. */
     static void syncChunk(ServerLevel level, LevelChunk c) {
         syncChunk(level, c, true);
     }
@@ -418,7 +418,9 @@ public final class Lakes {
                 if (l < 0 || Watershed.network.excluded(x + 0.5, z + 0.5)) continue;
                 Hydro.Lake lk = hy.lakes[l];
                 int t = waterTop(l), ceil = (int) Math.floor(lk.spill()) + 1, bed = (int) Math.floor(lk.bed()) - 2;
-                if (Watershed.inStructure(boxes, x, t, z)) continue;
+                // structures in a lake drown (Baughn 2026-10-24: rather drowned versions of themselves than holes in the
+                // lake): when the lake is painted, the air in them fills too, down to the lake's bed
+                boolean drown = paint && Watershed.inStructure(boxes, x, t, z);
                 if (frozen(level, l)) t = bed - 1;   // (a lake in an ice or snow biome: none, its water taken out, Baughn)
                 if (paint)
                     for (int y = ceil; y > bed; y--) {
@@ -442,7 +444,10 @@ public final class Lakes {
                     // air, flowing water, land plants and wild leaves (flooded: they go silently, Argon); a dam (anything
                     // built) ends the column, as EA's reservoirs
                     if (s.is(Blocks.WATER) && s.getFluidState().isSource() || waterPlant(s) || s.is(Blocks.ICE)) continue;
-                    if (!lakeContent(s)) break;
+                    if (!lakeContent(s)) {
+                        if (drown) continue;   // (past its roofs and floors)
+                        break;
+                    }
                     level.setBlock(p, water, 2 | 16);
                     changed++;
                 }
