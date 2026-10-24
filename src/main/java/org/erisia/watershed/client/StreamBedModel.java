@@ -186,7 +186,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
     static int floorOf(int wx, int wz, float in, int speed, BlockState host) {
         if (in < MARGIN) {
             float m = noise(wx, wz, 6, 31), k = noise(wx, wz, 4, 37);
-            if ((host.is(Blocks.GRASS_BLOCK) || host.is(Blocks.PODZOL) || host.is(Blocks.MYCELIUM)) && m > 0.55f) return GROUND;
+            if ((host.is(Blocks.GRASS_BLOCK) || host.is(Blocks.PODZOL) || host.is(Blocks.MYCELIUM)) && m > 0.42f) return GROUND;
             return k < 0.45f ? DIRT : k < 0.8f ? COARSE : MUD;
         }
         float n = noise(wx, wz, 5, 23), h = hash(wx, wz, 29);
