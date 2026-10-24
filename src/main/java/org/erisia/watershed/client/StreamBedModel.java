@@ -179,9 +179,10 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         float n = noise(wx, wz, 3, 23), h = hash(wx, wz, 29);
         if (host.is(Blocks.SAND) || host.is(Blocks.RED_SAND)) return n < 0.7f ? SAND : GRAVEL;
         if (host.is(Blocks.GRAVEL) || speed >= 2) return n < 0.55f ? GRAVEL : n < 0.8f ? COBBLE : h < 0.5f ? COARSE : GRAVEL;
-        if (speed == 1) return n < 0.4f ? GRAVEL : n < 0.75f ? COARSE : SAND;
+        // (sand sparingly: its bright flecks along the banks were noisy, AdventurAgent)
+        if (speed == 1) return n < 0.45f ? GRAVEL : n < 0.88f ? COARSE : h < 0.5f ? SAND : CLAY;
         if (host.is(Blocks.MUD)) return n < 0.6f ? MUD : CLAY;
-        return n < 0.3f ? MUD : n < 0.55f ? CLAY : n < 0.8f ? COARSE : SAND;
+        return n < 0.35f ? MUD : n < 0.6f ? CLAY : n < 0.92f ? COARSE : SAND;
     }
 
     @Override
