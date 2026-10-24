@@ -650,7 +650,7 @@ public final class Watershed {
                 if (fall != null && fall.top() - yb >= 2) level.setBlock(new BlockPos(x, yb, z), Blocks.GRAVEL.defaultBlockState(), 2 | 16);
                 streamBed(level, x, yb, z, pieces);
                 if (level.getBlockEntity(new BlockPos(x, yb, z)) instanceof StreamBedEntity e) e.setSpeed(fall != null ? 2 : Shaper.speed(network, x, z, pb));
-                if (fall != null) Shaper.fall(level, x, yb, z, fall, pieces);   // (under a drop: the falling water over the bed)
+                if (fall != null) Shaper.fall(level, network, x, yb, z, fall, pieces);   // (under a drop: the falling water over the bed)
             }
         if (changed > 0) c.markUnsaved();
         if (skipped > 0) LOG.debug("Watershed: chunk {}: {} stream columns left alone (the ground changed since the compute)", c.getPos(), skipped);

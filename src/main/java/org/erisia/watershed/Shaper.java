@@ -146,8 +146,13 @@ final class Shaper {
         return false;
     }
 
-    /** The falling water over the bed at (x, y, z): from the block above it up to the upper bed's level. */
-    static void fall(ServerLevel level, int x, int y, int z, Fall f, List<Float> pieces) {
+    /**
+     * The falling water over the bed at (x, y, z): from the block above it up to the upper bed's level. The water runs
+     * inside the ground, never in the air (Baughn 2026-10-24: a fall's sheet stood in the air beside the grass where the
+     * column upstream wasn't raised to its bed): the ground behind each fall block and on its sides is filled where it is
+     * open; only its downstream face shows.
+     */
+    static void fall(ServerLevel level, Network net, int x, int y, int z, Fall f, List<Float> pieces) {
         if (!reaches(pieces, f.from())) return;   // (a bank column of a wide stream: AdventurAgent saw water walls on dry gravel)
         float[] arr = new float[pieces.size()];
         for (int i = 0; i < arr.length; i++) arr[i] = pieces.get(i);
@@ -158,7 +163,29 @@ final class Shaper {
             level.setBlock(p, Registry.STREAM_FALL.get().defaultBlockState().setValue(StreamFallBlock.FACING, f.from())
                 .setValue(StreamFallBlock.TOP, yy == f.top()), 2 | 16);
             if (level.getBlockEntity(p) instanceof StreamBedEntity e) e.set(null, arr);
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                if (d == f.from().getOpposite()) continue;   // (downstream: the fall's face)
+                // the sides only where the stream isn't (a wide stream's next column has its own bed or fall)
+                if (d != f.from() && bedAt(net, x + d.getStepX(), z + d.getStepZ()) != null) continue;
+                embed(level, p.relative(d));
+            }
         }
+    }
+
+    /** Ground at p if it is open (air or a plant): the soil under it carried up (grass stays on top), else what fillFor gives. */
+    static void embed(ServerLevel level, BlockPos p) {
+        if (!level.hasChunkAt(p)) return;
+        BlockState s = level.getBlockState(p);
+        if (!(s.isAir() || Watershed.clearable(s)) || !s.getFluidState().isEmpty()) return;
+        if (s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_BED.get())) return;
+        BlockState above = level.getBlockState(p.above());
+        if (above.getBlock() instanceof net.minecraft.world.level.block.DoublePlantBlock) level.setBlock(p.above(), Blocks.AIR.defaultBlockState(), 2 | 16);
+        BlockPos b = p.below();
+        BlockState under = level.getBlockState(b);
+        if (under.is(Blocks.GRASS_BLOCK) || under.is(Blocks.PODZOL) || under.is(Blocks.MYCELIUM) || under.is(Blocks.MOSS_BLOCK)) {
+            level.setBlock(b, Blocks.DIRT.defaultBlockState(), 2 | 16);
+            level.setBlock(p, under, 2 | 16);
+        } else level.setBlock(p, fillFor(under), 2 | 16);
     }
 
     /** A hash of a column, 0..1 (deterministic: chunks agree whatever order they are painted in). */
