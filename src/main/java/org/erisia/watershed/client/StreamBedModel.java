@@ -50,8 +50,12 @@ public final class StreamBedModel implements DynamicBlockStateModel {
     static final float WATER = 15.2f / 16;   // (high in the groove: low ones read as cracks)
 
     /** The floor textures, in the order of the indices below. */
-    static final String[] FLOORS = {"gravel", "coarse_dirt", "sand", "mud", "clay", "cobblestone"};
-    static final int GRAVEL = 0, COARSE = 1, SAND = 2, MUD = 3, CLAY = 4, COBBLE = 5;
+    static final String[] FLOORS = {"gravel", "coarse_dirt", "sand", "mud", "clay", "cobblestone", "dirt"};
+    static final int GRAVEL = 0, COARSE = 1, SAND = 2, MUD = 3, CLAY = 4, COBBLE = 5, DIRT = 6;
+    /** floorOf's answer for the ground's own top (grass running down to the water). */
+    static final int GROUND = -2;
+    /** The bed's outer part (in() below this): its margin, mostly above the water, in soft, dark soil. */
+    static final float MARGIN = 0.4f;
 
     public record Unbaked() implements CustomUnbakedBlockStateModel {
         public static final MapCodec<Unbaked> CODEC = MapCodec.unit(new Unbaked());
@@ -174,9 +178,18 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         return w < 1 ? DEPTH : w < 2.5 ? DEPTH + 1 : DEPTH + 2;
     }
 
-    /** A bed pixel's floor texture: patches by noise, the mix by speed (0 slow .. 2 fast) and the ground it cuts. */
-    static int floorOf(int wx, int wz, int speed, BlockState host) {
-        float n = noise(wx, wz, 3, 23), h = hash(wx, wz, 29);
+    /**
+     * A bed pixel's floor texture, in patches by noise. Its margin (in < MARGIN) is soil: dirt, coarse dirt, mud, or the
+     * ground's own top where it is grass (AdventurAgent: a bright gravel speckle along every edge outlined the stream).
+     * Further in, the mix goes by speed (0 slow .. 2 fast) and the ground it cuts. Fixed by position, not the day's water.
+     */
+    static int floorOf(int wx, int wz, float in, int speed, BlockState host) {
+        if (in < MARGIN) {
+            float m = noise(wx, wz, 6, 31), k = noise(wx, wz, 4, 37);
+            if ((host.is(Blocks.GRASS_BLOCK) || host.is(Blocks.PODZOL) || host.is(Blocks.MYCELIUM)) && m > 0.55f) return GROUND;
+            return k < 0.45f ? DIRT : k < 0.8f ? COARSE : MUD;
+        }
+        float n = noise(wx, wz, 5, 23), h = hash(wx, wz, 29);
         if (host.is(Blocks.SAND) || host.is(Blocks.RED_SAND)) return n < 0.7f ? SAND : GRAVEL;
         if (host.is(Blocks.GRAVEL) || speed >= 2) return n < 0.55f ? GRAVEL : n < 0.8f ? COBBLE : h < 0.5f ? COARSE : GRAVEL;
         // (sand sparingly: its bright flecks along the banks were noisy, AdventurAgent)
@@ -229,10 +242,12 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 int h = ht[(px + 1) * 18 + pz + 1];
                 float x0 = px / 16f, x1 = (px + 1) / 16f, z0 = pz / 16f, z1 = (pz + 1) / 16f, y = h / 16f;
                 boolean bedPx = h < 16;
-                int fl = bedPx ? floorOf(bx * 16 + px, bz * 16 + pz, speed, host) : -1;
+                int fl = bedPx ? floorOf(bx * 16 + px, bz * 16 + pz, at(in, px, pz), speed, host) : -1;
                 // its top: the ground's, or the bed's floor
                 if (!bedPx) {
                     if (top != null) box(q, qb, top, Direction.UP, x0, 1, z0, x1, 1, z1, true);
+                } else if (fl == GROUND) {
+                    if (top != null) box(q, qb, top, Direction.UP, x0, y, z0, x1, y, z1, false);
                 } else flat(q, qb, floors[fl], Direction.UP, x0, y, z0, x1, y, z1);
                 // its sides down to each lower neighbour inside the block; on the block's edge, down to the bottom
                 for (Direction d : Direction.Plane.HORIZONTAL) {
@@ -247,7 +262,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                         // the block's own side, as the host draws it (culled against a full block)
                         BakedQuad src = face[d.get3DDataValue()];
                         if (src != null) box(q, qb, src, d, fx0, 0, fz0, fx1, y, fz1, true);
-                    } else if (!bedPx) {
+                    } else if (!bedPx || fl == GROUND) {
                         if (side != null) wall(q, qb, side, d, fx0, lo, fz0, fx1, y, fz1);   // (the bank)
                     } else flat(q, qb, floors[fl], d, fx0, lo, fz0, fx1, y, fz1);   // (a step in the bed)
                 }
