@@ -50,8 +50,13 @@ public final class StreamBedModel implements DynamicBlockStateModel {
     static final float WATER = 15.2f / 16;   // (high in the groove: low ones read as cracks)
 
     /** The floor textures, in the order of the indices below. */
-    static final String[] FLOORS = {"gravel", "coarse_dirt", "sand", "mud", "clay", "cobblestone", "dirt"};
-    static final int GRAVEL = 0, COARSE = 1, SAND = 2, MUD = 3, CLAY = 4, COBBLE = 5, DIRT = 6;
+    static final String[] FLOORS = {"gravel", "coarse_dirt", "sand", "mud", "clay", "cobblestone", "dirt", "mossy_cobblestone"};
+    static final int GRAVEL = 0, COARSE = 1, SAND = 2, MUD = 3, CLAY = 4, COBBLE = 5, DIRT = 6, MOSSY = 7;
+    /** The plants drawn in the bed (cutout sprites), in the order of the indices below. */
+    static final String[] PLANTS = {"short_grass", "fern", "lily_pad"};
+    static final int GRASS = 0, FERN = 1, LILY = 2;
+    /** Tint indices (WatershedClient): the ground's grass, the biome's water, the floor's shade, a lily pad. */
+    static final int TINT_GRASS = 0, TINT_WATER = 1, TINT_FLOOR = 2, TINT_LILY = 3;
     /** floorOf's answer for the ground's own top (grass running down to the water). */
     static final int GROUND = -2;
     /** The bed's outer part (in() below this): its margin, mostly above the water, in soft, dark soil. */
@@ -76,17 +81,21 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             Material.Baked[] floors = new Material.Baked[FLOORS.length];
             for (int i = 0; i < floors.length; i++)
                 floors[i] = baker.materials().get(new Material(Identifier.withDefaultNamespace("block/" + FLOORS[i])), () -> "watershed:stream_bed");
-            return new StreamBedModel(water, dirt, floors);
+            Material.Baked[] plants = new Material.Baked[PLANTS.length];
+            for (int i = 0; i < plants.length; i++)
+                plants[i] = baker.materials().get(new Material(Identifier.withDefaultNamespace("block/" + PLANTS[i])), () -> "watershed:stream_bed");
+            return new StreamBedModel(water, dirt, floors, plants);
         }
     }
 
     private final Material.Baked water, particle;
-    private final Material.Baked[] floors;
+    private final Material.Baked[] floors, plants;
 
-    StreamBedModel(Material.Baked water, Material.Baked particle, Material.Baked[] floors) {
+    StreamBedModel(Material.Baked water, Material.Baked particle, Material.Baked[] floors, Material.Baked[] plants) {
         this.water = water;
         this.particle = particle;
         this.floors = floors;
+        this.plants = plants;
     }
 
     /** Smooth value noise on world pixel coordinates, features about `scale` pixels, 0..1. */
@@ -191,11 +200,14 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         }
         float n = noise(wx, wz, 5, 23), h = hash(wx, wz, 29);
         if (host.is(Blocks.SAND) || host.is(Blocks.RED_SAND)) return n < 0.7f ? SAND : GRAVEL;
-        if (host.is(Blocks.GRAVEL) || speed >= 2) return n < 0.55f ? GRAVEL : n < 0.8f ? COBBLE : h < 0.5f ? COARSE : GRAVEL;
+        // (moss on the rapids' stones: Baughn 2026-10-24, plants biologically right)
+        if (host.is(Blocks.GRAVEL) || speed >= 2) return n < 0.55f ? GRAVEL : n < 0.8f ? (noise(wx, wz, 3, 53) < 0.45f ? MOSSY : COBBLE)
+            : h < 0.5f ? COARSE : GRAVEL;
         // (sand sparingly: its bright flecks along the banks were noisy, AdventurAgent)
         if (speed == 1) return n < 0.45f ? GRAVEL : n < 0.88f ? COARSE : h < 0.5f ? SAND : CLAY;
         if (host.is(Blocks.MUD)) return n < 0.6f ? MUD : CLAY;
-        return n < 0.35f ? MUD : n < 0.6f ? CLAY : n < 0.92f ? COARSE : SAND;
+        // (clay sparingly too: under the water its pale patches read as snow, AdventurAgent)
+        return n < 0.42f ? MUD : n < 0.52f ? CLAY : n < 0.94f ? COARSE : SAND;
     }
 
     @Override
@@ -271,18 +283,91 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         for (int px = 0; px < 16; px++)
             for (int pz = 0; pz < 16; pz++) {
                 if (at(wet, px, pz) < 0 || ht[(px + 1) * 18 + pz + 1] >= 16) continue;
-                q.reset().setSprite(water, Transparency.TRANSLUCENT).setTintIndex(1).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
+                q.reset().setSprite(water, Transparency.TRANSLUCENT).setTintIndex(TINT_WATER).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
                 q.setCubeFace(Direction.UP, px / 16f, WATER, pz / 16f, (px + 1) / 16f, WATER, (pz + 1) / 16f);
                 q.bakeUvsFromPosition();
                 q.setAmbientOcclusion(false);   // (Baughn: dark spots in the water)
                 qb.addUnculledFace(q.toBakedQuad());
             }
+        plants(q, qb, pieces, in, wet, ht, bx, bz, speed);
         parts.add(new SimpleModelWrapper(qb.build(), true, particle));
     }
 
-    /** A face d of a box in a vanilla texture: no tint, no AO, shaded as a top (the bed's floor and its steps). */
+    /** The widest piece's width (blocks). */
+    static float width(float[] p) {
+        float w = 0;
+        if (p != null) for (int i = 4; i < p.length; i += 5) w = Math.max(w, p[i]);
+        return w;
+    }
+
+    /**
+     * Plants where they would grow (Baughn 2026-10-24: scattered plants round and in the water, biologically right):
+     * rushes and sedges (grass and fern tufts) on the margins and in the shallow edge water of slow and middling streams,
+     * none in rapids; lily pads only on slow, wide water (pools, not brooks). Up to a few per block, fixed by position.
+     */
+    void plants(MutableQuad q, QuadCollection.Builder qb, float[] pieces, float[] in, float[] wet, int[] ht, int bx, int bz, int speed) {
+        if (pieces == null || speed >= 2) return;
+        int tufts = 0;
+        for (int t = 0; t < 8 && tufts < 3; t++) {
+            int px = (int) (hash(bx, bz, 101 + t) * 16), pz = (int) (hash(bx, bz, 201 + t) * 16);
+            float f = at(in, px, pz);
+            if (f < 0 || f > 0.6f) continue;   // (the margin and the shallow edge, not the stream's middle)
+            if (hash(bx * 16 + px, bz * 16 + pz, 301) > (speed == 0 ? 0.55f : 0.3f)) continue;
+            int sprite = hash(bx * 16 + px, bz * 16 + pz, 307) < 0.3f ? FERN : GRASS;
+            float size = (7 + hash(bx * 16 + px, bz * 16 + pz, 311) * 5) / 16;   // 7-12 pixels
+            float y = ht[(px + 1) * 18 + pz + 1] / 16f;
+            if (at(wet, px, pz) >= 0) y = Math.max(y, WATER - 1.5f / 16);   // (standing in the water: only the part above it shows much)
+            cross(q, qb, plants[sprite], TINT_GRASS, (px + 0.5f) / 16, y, (pz + 0.5f) / 16, size,
+                hash(bx * 16 + px, bz * 16 + pz, 313) * (float) Math.PI);
+            tufts++;
+        }
+        if (speed == 0 && width(pieces) >= 1.75f && hash(bx, bz, 401) < 0.35f) {
+            // a lily pad on open water: a spot well inside the flow, the pad within the block
+            for (int t = 0; t < 4; t++) {
+                int px = 3 + (int) (hash(bx, bz, 411 + t) * 10), pz = 3 + (int) (hash(bx, bz, 421 + t) * 10);
+                if (at(wet, px, pz) < 0.35f) continue;
+                float r = Math.min((4 + hash(bx, bz, 431) * 2) / 16, Math.min(Math.min(px + 0.5f, 15.5f - px), Math.min(pz + 0.5f, 15.5f - pz)) / 16);
+                pad(q, qb, plants[LILY], (px + 0.5f) / 16, WATER + 0.25f / 16, (pz + 0.5f) / 16, r, (int) (hash(bx, bz, 441) * 4));
+                break;
+            }
+        }
+    }
+
+    /** A plant as vanilla draws a cross: two upright planes through (x, y, z), both sides, size wide and tall, turned by a. */
+    static void cross(MutableQuad q, QuadCollection.Builder qb, Material.Baked m, int tint, float x, float y, float z, float size, float a) {
+        for (int k = 0; k < 2; k++) {
+            double ang = a + k * Math.PI / 2;
+            float dx = (float) Math.cos(ang) * size / 2, dz = (float) Math.sin(ang) * size / 2;
+            for (int side = 0; side < 2; side++) {
+                float sx = side == 0 ? dx : -dx, sz = side == 0 ? dz : -dz;
+                q.reset().setSprite(m, Transparency.TRANSPARENT).setTintIndex(tint);
+                q.setPosition(0, x - sx, y + size, z - sz).setUvFromSprite(0, 0, 0);
+                q.setPosition(1, x - sx, y, z - sz).setUvFromSprite(1, 0, 1);
+                q.setPosition(2, x + sx, y, z + sz).setUvFromSprite(2, 1, 1);
+                q.setPosition(3, x + sx, y + size, z + sz).setUvFromSprite(3, 1, 0);
+                for (int i = 0; i < 4; i++) q.setNormal(i, 0, 1, 0);
+                q.setDirection(Direction.UP);
+                q.setShadeOverride(Direction.UP);
+                q.setAmbientOcclusion(false);
+                qb.addUnculledFace(q.toBakedQuad());
+            }
+        }
+    }
+
+    /** A lily pad: a flat square of half-size r on the water at (x, y, z), its texture turned by rot quarters. */
+    static void pad(MutableQuad q, QuadCollection.Builder qb, Material.Baked m, float x, float y, float z, float r, int rot) {
+        float[][] uv = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
+        q.reset().setSprite(m, Transparency.TRANSPARENT).setTintIndex(TINT_LILY);
+        q.setCubeFace(Direction.UP, x - r, y, z - r, x + r, y, z + r);
+        for (int i = 0; i < 4; i++) q.setUvFromSprite(i, uv[(i + rot) % 4][0], uv[(i + rot) % 4][1]);
+        q.setAmbientOcclusion(false);
+        qb.addUnculledFace(q.toBakedQuad());
+    }
+
+    /** A face d of a box in a vanilla texture, shaded by the biome (TINT_FLOOR: darker where the grass is), no AO, shaded
+     *  as a top (the bed's floor and its steps). */
     static void flat(MutableQuad q, QuadCollection.Builder qb, Material.Baked m, Direction d, float x0, float y0, float z0, float x1, float y1, float z1) {
-        q.reset().setSprite(m, Transparency.NONE);
+        q.reset().setSprite(m, Transparency.NONE).setTintIndex(TINT_FLOOR);
         q.setCubeFace(d, x0, y0, z0, x1, y1, z1);
         q.bakeUvsFromPosition();
         q.setAmbientOcclusion(false);
@@ -307,7 +392,8 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         q.bakeUvsFromPosition();
         float dv = q.sprite().getV(0.5f) - q.sprite().getV(0f);
         for (int i = 0; i < 4; i++) q.setUv(i, q.u(i), q.v(i) + dv);
-        q.setTintIndex(-1);   // (a grass block's side has no tint; its top's tint would turn the dirt green)
+        q.setTintIndex(TINT_FLOOR);   // (not the grass top's tint, which turned the dirt green; the floor's shade, or the
+                                      // bright risers made orange dashes along the bed in a dark forest, AdventurAgent)
         q.setAmbientOcclusion(false);   // (AdventurAgent: AO made the 2-pixel walls near black)
         q.setShadeOverride(Direction.UP);   // (and the faces turned from the light stayed a dark sawtooth: shade them as tops)
         qb.addUnculledFace(q.toBakedQuad());

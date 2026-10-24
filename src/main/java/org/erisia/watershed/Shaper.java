@@ -5,7 +5,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.List;
 
@@ -166,27 +168,51 @@ final class Shaper {
 
     /**
      * A bank (Baughn: grass beside running water wouldn't look the same): some grass within two blocks of a stream's line
-     * becomes coarse dirt, rooted dirt, moss or mud, now and then with a fern or grass on it. From the network alone.
-     * Returns the blocks changed.
+     * becomes coarse dirt, rooted dirt, moss or mud. Plants grow along it (Baughn 2026-10-24: scattered plants,
+     * biologically right): in the open grass and tall grass, under a canopy ferns, large ferns and moss, thicker right
+     * beside the water. From the network alone. Returns the blocks changed.
      */
     static int bank(ServerLevel level, Network net, int x, int top, int z) {
         int near = 3;
         for (int dx = -2; dx <= 2 && near > 1; dx++)
             for (int dz = -2; dz <= 2; dz++)
                 if ((dx != 0 || dz != 0) && bedAt(net, x + dx, z + dz) != null) near = Math.min(near, Math.max(Math.abs(dx), Math.abs(dz)));
-        if (near > 2 || hash(x, z, 41) > (near == 1 ? 0.4f : 0.15f)) return 0;
+        if (near > 2) return 0;
         BlockPos p = new BlockPos(x, top, z);
         BlockState g = level.getBlockState(p);
         if (!g.is(Blocks.GRASS_BLOCK) && !g.is(Blocks.PODZOL)) return 0;
-        float h = hash(x, z, 43);
-        BlockState with = h < 0.35f ? Blocks.COARSE_DIRT.defaultBlockState() : h < 0.55f ? Blocks.ROOTED_DIRT.defaultBlockState()
-            : h < 0.8f ? Blocks.MOSS_BLOCK.defaultBlockState() : Blocks.MUD.defaultBlockState();
-        level.setBlock(p, with, 2 | 16);
+        // shade: leaves (or anything) over the bank, a few blocks up
+        boolean shade = level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) > top + 3;
+        int n = 0;
+        BlockState with = g;
+        if (hash(x, z, 41) <= (near == 1 ? 0.4f : 0.15f)) {
+            float h = hash(x, z, 43);
+            // moss only in the shade (in the open its lime read as paint, and mud as holes: AdventurAgent), mud only at the water
+            if (shade) with = h < 0.3f ? Blocks.COARSE_DIRT.defaultBlockState() : h < 0.5f ? Blocks.ROOTED_DIRT.defaultBlockState()
+                : h < 0.85f || near > 1 ? Blocks.MOSS_BLOCK.defaultBlockState() : Blocks.MUD.defaultBlockState();
+            else with = h < 0.6f ? Blocks.COARSE_DIRT.defaultBlockState() : h < 0.9f || near > 1 ? Blocks.ROOTED_DIRT.defaultBlockState()
+                : Blocks.MUD.defaultBlockState();
+            level.setBlock(p, with, 2 | 16);
+            n++;
+        }
         BlockPos up = p.above();
         BlockState a = level.getBlockState(up);
-        if (a.isAir() && hash(x, z, 47) < 0.3f && !with.is(Blocks.MUD))
-            level.setBlock(up, (with.is(Blocks.MOSS_BLOCK) ? Blocks.FERN : Blocks.SHORT_GRASS).defaultBlockState(), 2 | 16);
-        else if (!a.isAir() && !a.is(Blocks.FERN) && Watershed.clearable(a) && with.is(Blocks.MUD)) level.setBlock(up, Blocks.AIR.defaultBlockState(), 2 | 16);
-        return 1;
+        if (with.is(Blocks.MUD)) {
+            if (!a.isAir() && !a.is(Blocks.FERN) && Watershed.clearable(a)) level.setBlock(up, Blocks.AIR.defaultBlockState(), 2 | 16);
+            return n;
+        }
+        if (!a.isAir() || hash(x, z, 47) > (near == 1 ? 0.5f : 0.25f)) return n;
+        boolean tallRoom = level.getBlockState(up.above()).isAir();
+        float k = hash(x, z, 49);
+        BlockState plant;
+        if (shade || with.is(Blocks.MOSS_BLOCK)) plant = k < 0.45f ? Blocks.FERN.defaultBlockState() : k < 0.65f && tallRoom ? Blocks.LARGE_FERN.defaultBlockState()
+            : k < 0.8f ? Blocks.MOSS_CARPET.defaultBlockState() : Blocks.SHORT_GRASS.defaultBlockState();
+        else plant = k < 0.5f ? Blocks.SHORT_GRASS.defaultBlockState() : k < 0.8f && tallRoom ? Blocks.TALL_GRASS.defaultBlockState()
+            : Blocks.FERN.defaultBlockState();
+        if (!plant.canSurvive(level, up)) return n;
+        if (plant.is(Blocks.TALL_GRASS) || plant.is(Blocks.LARGE_FERN))
+            DoublePlantBlock.placeAt(level, plant, up, 2 | 16);
+        else level.setBlock(up, plant, 2 | 16);
+        return n + 1;
     }
 }
