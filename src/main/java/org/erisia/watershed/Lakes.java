@@ -263,7 +263,7 @@ public final class Lakes {
                     if (sim.epoch[l] != Long.MIN_VALUE) sim.storage[l] = Math.max(0, sim.storage[l] + m[1]);
                 }
                 if (RESERVOIRS) server.execute(() -> {
-                    for (int l : want) LakeReservoirs.follow(level, l, frozen(level, l) ? 0 : hy.lakes[l].volume(st[l]));
+                    for (int l : want) LakeReservoirs.follow(level, l, frozen(level, l) ? Double.NEGATIVE_INFINITY : st[l]);
                 });
                 else server.execute(() -> applyTops(level, st));
             } catch (Throwable t) {

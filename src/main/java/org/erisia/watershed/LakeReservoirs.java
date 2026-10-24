@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * The living lakes as EA reservoirs (Baughn 2026-10-24; notes/hydro/RESERVOIR-PLAN-2.md): one water reservoir per lake
- * of hydro.bin, whose amount follows the lake's storage (LakeSim), so the whole surface moves together in eighths of a
+ * of hydro.bin, whose surface follows the lake's stage (LakeSim), so the whole surface moves together in eighths of a
  * block; EA's sweeper writes the cells. Buckets and pumps take from the reservoir, and that is taken from the lake's
  * storage too. The basin: a chunk's lake columns from the spill's block down to the ground (through drowned
  * structures down to the bed), read the first time the chunk is swept, after Watershed has painted it.
@@ -86,7 +86,8 @@ final class LakeReservoirs {
                 for (int y = minY; y <= maxY; y++) area[y - minY] = (int) Math.round(lk.areaAt(y + 0.5));
                 CompoundTag spec = new CompoundTag();
                 spec.putInt("lake", l);
-                r = data.create(level, prefix + l, ReservoirWater.KIND, TYPE, spec, minY, area, (long) (lk.volume(stage[l]) * 1000));
+                r = data.create(level, prefix + l, ReservoirWater.KIND, TYPE, spec, minY, area, 0);
+                Reservoirs.setAmount(level, r, r.volumeAt((int) Math.round(stage[l] * 8)));
                 made++;
             }
             rs[l] = r;
@@ -95,14 +96,18 @@ final class LakeReservoirs {
         Watershed.LOG.info("Watershed: lakes as EA reservoirs: {} made, {} kept, {} from an older compute dropped", made, h.lakes.length - made, dropped);
     }
 
-    /** The lake's storage now as its reservoir's amount, with a hysteresis of 1.5/8 block over its surface (so a lake
-     *  near its equilibrium doesn't rebuild its chunks every sweep). */
-    static void follow(ServerLevel level, int l, double volume) {
+    /**
+     * The lake's stage as its reservoir's surface: the amount that fills the reservoir's own cells to that stage (its
+     * cells are the real ground; the simulation's table is per 4x4 cell, so the same storage stood a block lower).
+     * Hysteresis: only when the surface is 2/8 or more off (a lake near its equilibrium would rebuild its chunks every
+     * sweep).
+     */
+    static void follow(ServerLevel level, int l, double stage) {
         Reservoir r = res == null ? null : res[l];
         if (r == null) return;
-        long want = (long) (volume * 1000);
-        long band = Math.max(1000, (long) r.areaAt(Math.floorDiv(r.surface(), 8)) * 1500 / 8);
-        if (Math.abs(want - r.amount()) > band || want == 0 && r.amount() > 0) Reservoirs.setAmount(level, r, want);
+        int want = (int) Math.round(stage * 8);
+        if (Math.abs(r.surface() - want) >= 2 || stage <= Lakes.hy.lakes[l].bed() && r.amount() > 0)
+            Reservoirs.setAmount(level, r, stage <= Lakes.hy.lakes[l].bed() ? 0 : r.volumeAt(want));
     }
 
     /** A lake's cavity, per chunk (EA's Basin). */
