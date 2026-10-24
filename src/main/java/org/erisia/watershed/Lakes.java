@@ -61,6 +61,10 @@ public final class Lakes {
     /** Sweep cost, for /watershed lake. */
     static long sweeps, sweepNanos;
 
+    /** The lakes' water is kept by EA's reservoirs (LakeReservoirs; Baughn 2026-10-24); Watershed only prepares a lake's
+     *  ground when it paints it (trees out, structures drowned). */
+    static final boolean RESERVOIRS = true;
+
     static boolean active() {
         return hy != null;
     }
@@ -199,6 +203,7 @@ public final class Lakes {
                 sweeps++;
             }
         }
+        if (RESERVOIRS && LakeReservoirs.res == null) LakeReservoirs.init(level, hy, stage);
         if (server.getTickCount() % 20 != 0 || busy) return;
         Set<Integer> want = new HashSet<>();
         for (var p : level.players()) {
@@ -215,7 +220,7 @@ public final class Lakes {
         if (want.isEmpty()) return;
         // every 10 s the near lakes' loaded chunks are swept again, changed or not (as EA's oil reservoirs: Baughn saw
         // spots missed): water let out or blocks taken away since are put right
-        if (server.getTickCount() % RESWEEP == 0)
+        if (!RESERVOIRS && server.getTickCount() % RESWEEP == 0)
             for (int l : want)
                 for (long k : chunks[l])
                     if (level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)) != null && Watershed.painted.contains(k)
@@ -252,7 +257,15 @@ public final class Lakes {
                 for (int i = 0; i < st.length; i++) if (sim.epoch[i] != Long.MIN_VALUE) st[i] = sim.stage(i);
                 stage = st;
                 if (server.getTickCount() % 1200 < 20) saveNow();
-                server.execute(() -> applyTops(level, st));
+                // (bucket and pump takes from the reservoirs: out of the storage too)
+                for (double[] m; (m = LakeReservoirs.moved.poll()) != null; ) {
+                    int l = (int) m[0];
+                    if (sim.epoch[l] != Long.MIN_VALUE) sim.storage[l] = Math.max(0, sim.storage[l] + m[1]);
+                }
+                if (RESERVOIRS) server.execute(() -> {
+                    for (int l : want) LakeReservoirs.follow(level, l, frozen(level, l) ? 0 : hy.lakes[l].volume(st[l]));
+                });
+                else server.execute(() -> applyTops(level, st));
             } catch (Throwable t) {
                 Watershed.LOG.error("Watershed: lake step failed", t);
             } finally {
@@ -315,6 +328,7 @@ public final class Lakes {
 
     /** A painted chunk that loads: its lake columns to their lakes' tops. */
     static void loaded(LevelChunk c) {
+        if (RESERVOIRS) return;   // (EA's sweeper: a chunk that loads)
         long k = c.getPos().pack();
         if (hy != null && syncQueued.add(k)) syncQueue.add(k);
     }
@@ -447,6 +461,19 @@ public final class Lakes {
                             changed++;
                         }
                     }
+                if (RESERVOIRS) {
+                    // the water is the reservoir's; a drowned structure loses its doors, lights and bamboo now, and EA's
+                    // sweep waterlogs what can be
+                    if (drown)
+                        for (int y = ceil; y > bed; y--) {
+                            BlockState s = level.getBlockState(p.set(x, y, z));
+                            if (!lakeContent(s) && drowned(s).is(Blocks.WATER)) {
+                                level.setBlock(p, air, 2 | 16);
+                                changed++;
+                            }
+                        }
+                    continue;
+                }
                 for (int y = Math.max(t + 1, bed); y <= ceil; y++) {
                     BlockState s = level.getBlockState(p.set(x, y, z));
                     // (flowing water too: a lowered lake left trickles behind)
@@ -506,6 +533,8 @@ public final class Lakes {
         double s = stage[l];
         double v = lk.volume(s), vs = lk.spillVolume();
         String cost = sweeps == 0 ? "" : String.format(" Sweeps: %d, %.0f us each.", sweeps, sweepNanos / 1000.0 / sweeps);
+        if (RESERVOIRS && LakeReservoirs.res != null && LakeReservoirs.res[l] != null)
+            cost += " EA " + LakeReservoirs.res[l] + "; " + mods.eln.reservoir.Reservoirs.debug() + ".";
         return String.format("Lake %d: stage %.2f (top %d, applied %d), bed %.1f, spill %.1f, equilibrium %.2f; storage %.0f of %.0f m³ (%.0f%%); "
                 + "area %.0f m²; mean inflow %.4f m³/s (local %.4f), evaporation %.5f m³/s now; drains to %s; epoch %s (now %d)",
             l, s, topOf(s, lk.spill()), waterTop(l), lk.bed(), lk.spill(), hy.eqStage[l], v, vs, 100 * v / Math.max(1, vs), lk.areaAt(s),

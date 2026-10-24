@@ -19,6 +19,13 @@ Streams, lakes, rain and wind worked out from the map.
     side="BOTH"
 
 [[dependencies.${mod_id}]]
+    modId="eln"
+    type="required"
+    versionRange="[26.3-0.1.0-port,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
     modId="minecraft"
     type="required"
     versionRange="${minecraft_version_range}"

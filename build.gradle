@@ -58,10 +58,20 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+// Electrical Age 26.x (ports/26.3), built locally: its reservoirs (mods.eln.reservoir) keep the lakes' water
+// (Baughn 2026-10-24: the lakes are EA reservoirs; EA's code made to scale). Compiled against, copied into run/mods.
+def elnJar = file(project.findProperty('eln_jar') ?: '/var/lib/mclab/agent/eln/port26/build/libs/eln-26.3-0.1.0-port.jar')
 dependencies {
+    compileOnly files(elnJar)
+    testImplementation files(elnJar)
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.3'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
+def copyEln = tasks.register('copyElnToRun', Copy) {
+    from elnJar
+    into file('run/mods')
+}
+tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn copyEln }
 
 test {
     useJUnitPlatform()

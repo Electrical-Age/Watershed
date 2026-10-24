@@ -64,6 +64,7 @@ public final class Watershed {
     public Watershed(IEventBus modBus, net.neoforged.fml.ModContainer container) {
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.LOCAL, Config.SPEC);
         Registry.register(modBus);
+        LakeReservoirs.register();
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, Watershed::started);
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
