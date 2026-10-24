@@ -336,6 +336,21 @@ public final class Lakes {
             || s.is(Blocks.BUBBLE_COLUMN);
     }
 
+    /**
+     * A structure's block as it is under a lake (Baughn 2026-10-24): torches, lanterns, candles and bamboo give way
+     * to water; whatever can be waterlogged is; the rest stays as it is (doors, which can't be).
+     */
+    static BlockState drowned(BlockState s) {
+        if (s.is(net.minecraft.tags.BlockTags.CANDLES) || s.is(Blocks.TORCH) || s.is(Blocks.WALL_TORCH) || s.is(Blocks.SOUL_TORCH)
+            || s.is(Blocks.SOUL_WALL_TORCH) || s.is(Blocks.LANTERN) || s.is(Blocks.SOUL_LANTERN) || s.is(Blocks.BAMBOO)
+            || s.is(Blocks.REDSTONE_TORCH) || s.is(Blocks.REDSTONE_WALL_TORCH) || s.is(Blocks.CAMPFIRE) || s.is(Blocks.SOUL_CAMPFIRE)
+            || s.is(Blocks.COPPER_TORCH) || s.is(Blocks.COPPER_WALL_TORCH) || s.is(net.minecraft.tags.BlockTags.FIRE))
+            return Blocks.WATER.defaultBlockState();
+        var wl = net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED;
+        if (s.hasProperty(wl) && !s.getValue(wl)) return s.setValue(wl, true);
+        return s;
+    }
+
     /** Leaves that grew (not placed by a player): a lake takes them like plants. */
     static boolean wildLeaves(BlockState s) {
         // (leaves with no persistent flag, as some mods' are, count as grown: Baughn saw leaves left behind)
@@ -445,8 +460,14 @@ public final class Lakes {
                     // built) ends the column, as EA's reservoirs
                     if (s.is(Blocks.WATER) && s.getFluidState().isSource() || waterPlant(s) || s.is(Blocks.ICE)) continue;
                     if (!lakeContent(s)) {
-                        if (drown) continue;   // (past its roofs and floors)
-                        break;
+                        if (!drown) break;
+                        // past its roofs and floors; what can hold water does, lights and bamboo go (Baughn)
+                        BlockState d = drowned(s);
+                        if (d != s) {
+                            level.setBlock(p, d, 2 | 16);
+                            changed++;
+                        }
+                        continue;
                     }
                     level.setBlock(p, water, 2 | 16);
                     changed++;
