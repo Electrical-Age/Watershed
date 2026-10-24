@@ -248,6 +248,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         QuadCollection.Builder qb = new QuadCollection.Builder();
         MutableQuad q = new MutableQuad();
         BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
+        boolean[] hole = holes(level, pos, ht);
         if (face[Direction.DOWN.get3DDataValue()] != null) box(q, qb, face[Direction.DOWN.get3DDataValue()], Direction.DOWN, 0, 0, 0, 1, 0, 1, true);
         for (int px = 0; px < 16; px++)
             for (int pz = 0; pz < 16; pz++) {
@@ -274,6 +275,8 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                         // the block's own side, as the host draws it (culled against a full block)
                         BakedQuad src = face[d.get3DDataValue()];
                         if (src != null) box(q, qb, src, d, fx0, 0, fz0, fx1, y, fz1, true);
+                        // the stream dips underground here: a dark mouth in the bank where the groove meets it
+                        if (bedPx && hole[d.get3DDataValue()]) mouth(q, qb, d, fx0, y, fz0, fx1, fz1);
                     } else if (!bedPx || fl == GROUND) {
                         if (side != null) wall(q, qb, side, d, fx0, lo, fz0, fx1, y, fz1);   // (the bank)
                     } else flat(q, qb, floors[fl], d, fx0, lo, fz0, fx1, y, fz1);   // (a step in the bed)
@@ -291,6 +294,44 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             }
         plants(q, qb, pieces, in, wet, ht, bx, bz, speed);
         parts.add(new SimpleModelWrapper(qb.build(), true, particle));
+    }
+
+    /**
+     * Per side: does the groove run into solid ground there (the next column wasn't made a bed: a tree, a build, a
+     * structure)? Then the stream visibly dips underground (Baughn 2026-10-24: turn the glitch into a feature). Not
+     * where the next column is a stream block, or has one just above (the bed steps up there).
+     */
+    static boolean[] holes(BlockAndTintGetter level, BlockPos pos, int[] ht) {
+        boolean[] out = new boolean[6];
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            boolean reaches = false;
+            for (int i = 0; i < 16 && !reaches; i++) {
+                int px = d == Direction.EAST ? 15 : d == Direction.WEST ? 0 : i, pz = d == Direction.SOUTH ? 15 : d == Direction.NORTH ? 0 : i;
+                reaches = ht[(px + 1) * 18 + pz + 1] < 16;
+            }
+            if (!reaches) continue;
+            BlockPos n = pos.relative(d);
+            BlockState ns = level.getBlockState(n), up = level.getBlockState(n.above());
+            if (stream(ns) || stream(up)) continue;
+            out[d.get3DDataValue()] = ns.canOcclude();
+        }
+        return out;
+    }
+
+    static boolean stream(BlockState s) {
+        return s.is(org.erisia.watershed.Registry.STREAM_BED.get()) || s.is(org.erisia.watershed.Registry.STREAM_FALL.get());
+    }
+
+    /** A mouth: the block's side plane over a groove pixel, from its floor to the top, dark, facing back into the bed. */
+    void mouth(MutableQuad q, QuadCollection.Builder qb, Direction d, float x0, float y, float z0, float x1, float z1) {
+        q.reset().setSprite(particle, Transparency.NONE).setColor(0xFF161310);
+        float e = 0.004f;   // (just inside the plane: the next block's own face may be drawn on it)
+        float ox = -d.getStepX() * e, oz = -d.getStepZ() * e;
+        q.setCubeFace(d.getOpposite(), x0 + ox, y, z0 + oz, x1 + ox, 1, z1 + oz);
+        q.bakeUvsFromPosition();
+        q.setAmbientOcclusion(false);
+        q.setShadeOverride(Direction.UP);
+        qb.addUnculledFace(q.toBakedQuad());
     }
 
     /** The widest piece's width (blocks). */

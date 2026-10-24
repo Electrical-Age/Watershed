@@ -107,8 +107,24 @@ final class Shaper {
      * longer matches the compute's (built over or dug since) and the column is left alone.
      */
     static int shape(ServerLevel level, int x, int z, int top, Bed b) {
-        if (Math.abs(top - b.g) > 3) return Integer.MIN_VALUE;
-        if (!level.getBlockState(new BlockPos(x, top, z)).getFluidState().isEmpty()) return Integer.MIN_VALUE;   // (water already)
+        return shape(level, x, z, top, b, false);
+    }
+
+    /** Why the last shape() left its column alone (main thread; for /watershed why). */
+    static String skip;
+
+    /** treed: a tree stood here (untree), which the compute may have taken for the ground: the ground is checked
+     *  against the bed's level instead (so is ground lower than the compute's). */
+    static int shape(ServerLevel level, int x, int z, int top, Bed b, boolean treed) {
+        // (lower than the compute's: often a tree it stood on, cleared from a neighbouring column: fine near the bed)
+        if (Math.abs(top - b.g) > 3 && !((treed || top < b.g) && Math.abs(top - b.y) <= 3)) {
+            skip = "ground " + top + " vs the compute's " + b.g + (treed ? " (a tree stood here)" : "");
+            return Integer.MIN_VALUE;
+        }
+        if (!level.getBlockState(new BlockPos(x, top, z)).getFluidState().isEmpty()) {
+            skip = "water at the top";
+            return Integer.MIN_VALUE;   // (water already)
+        }
         int y = b.y;
         BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
         for (int yy = top; yy > y; yy--)
@@ -121,7 +137,10 @@ final class Shaper {
         if (!above.isAir() && Watershed.clearable(above)) level.setBlock(p, air, 2 | 16);
         for (int yy = top; yy > y; yy--) {
             BlockState s = level.getBlockState(p.set(x, yy, z));
-            if (s.hasBlockEntity() || !s.getFluidState().isEmpty()) return Integer.MIN_VALUE;
+            if (s.hasBlockEntity() || !s.getFluidState().isEmpty()) {
+                skip = "a block entity or fluid at " + yy + " (" + s.getBlock() + ")";
+                return Integer.MIN_VALUE;
+            }
             level.setBlock(p, air, 2 | 16);
         }
         if (top < y) {

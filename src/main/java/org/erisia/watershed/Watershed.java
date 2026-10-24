@@ -319,6 +319,10 @@ public final class Watershed {
                 for (Network.Segment s : network.segmentsIn(ch.getPos().x(), ch.getPos().z()))
                     if (s.distance(x + 0.5, z + 0.5) < near) { near = s.distance(x + 0.5, z + 0.5); w = s.width(); }
                 sb.append("; nearest segment ").append(String.format("%.2f", near)).append(" w ").append(String.format("%.2f", w));
+                String why = skips.get(BlockPos.asLong(x, 0, z));
+                if (why != null) sb.append("; left alone: ").append(why);
+                Shaper.Bed b = Shaper.bedAt(network, x, z);
+                if (b != null) sb.append("; bed ").append(b.y()).append(" (compute ground ").append(b.g()).append(")");
                 src.sendSuccess(() -> Component.literal(sb.toString()), false);
                 return 1;
             }))
@@ -395,6 +399,18 @@ public final class Watershed {
      * a stream run over riftstone at y 207 and pour 140 blocks; or an overhang) are skipped where 3+ blocks of air or
      * fluid lie under them within 48 blocks; at most 4 such hops.
      */
+    /** Why the painter left stream columns alone (column key -> reason; for /watershed why, this session). */
+    static final java.util.Map<Long, String> skips = new java.util.HashMap<>();
+
+    /** A tree's leaves over column (x, z) a few blocks up: the compute's heightmap may have stood on its trunk or canopy. */
+    static boolean treeTop(ServerLevel level, int x, int z, int top) {
+        for (int y = top + 1; y <= top + 12; y++) {
+            BlockState s = level.getBlockState(new BlockPos(x, y, z));
+            if (Lakes.wildLeaves(s) || Lakes.woody(s)) return true;
+        }
+        return false;
+    }
+
     static int ground(ServerLevel level, int x, int z, int top) {
         int y = top;
         int min = level.getMinY();
@@ -640,9 +656,12 @@ public final class Watershed {
                 // (a column the groove only grazed kept its own height: water on top of the bank, Baughn's staircase)
                 Shaper.Bed pb = Shaper.bedAt(segs, x, z);
                 if (pb == null) continue;
+                int top0 = top;
                 top = Shaper.untree(level, network, x, z, top);   // (a tree on the stream's line: leaned aside or taken out)
-                int yb = Shaper.shape(level, x, z, top, pb);
+                // (a tree's old top, or the compute's ground under a tree, differs from the ground now: Shaper.shape)
+                int yb = Shaper.shape(level, x, z, top, pb, top != top0 || treeTop(level, x, z, top));
                 if (yb == Integer.MIN_VALUE) {
+                    if (skips.size() < 100000) skips.put(BlockPos.asLong(x, 0, z), Shaper.skip);
                     skipped++;
                     continue;
                 }
