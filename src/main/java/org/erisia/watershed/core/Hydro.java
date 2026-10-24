@@ -30,8 +30,16 @@ public final class Hydro {
     public static final double CELL_AREA = Cells.CELL * Cells.CELL;
     /** Game seconds in a game year of game days (the routing's q is per this). */
     public static final double GAME_YEAR_S = 365.25 * 1200;
-    /** The routing's rain magnifier (Offline.run). */
+    /** The routing's rain magnifier at rainfall 1 (Offline.run). */
     public static final double MAGNIFY = 9.55;
+    /** The rainfall knob (config, Baughn 2026-10-24): multiplies the rain, so the flows, beds and lakes, not the number
+     *  of streams (NetCells.threshold divides it out). Set from the server config before a compute. */
+    public static volatile double rainfall = 1.0;
+
+    /** The rain magnifier with the rainfall knob. */
+    public static double magnify() {
+        return MAGNIFY * rainfall;
+    }
     /** Weir: Q = WEIR_C x width x head^1.5, width from the lake's size. */
     public static final double WEIR_C = 1.7;
 
@@ -337,7 +345,7 @@ public final class Hydro {
             areas.add(a);
         }
         // local catchments: mean inflow and runoff-weighted moments (block coordinates)
-        double toFlow = MAGNIFY * CELL_AREA / GAME_YEAR_S;   // (m/year over a cell -> m³ per game second)
+        double toFlow = magnify() * CELL_AREA / GAME_YEAR_S;   // (m/year over a cell -> m³ per game second)
         double[] q = new double[nl], sw = new double[nl], sx = new double[nl], sz = new double[nl], sxx = new double[nl],
             szz = new double[nl], sxz = new double[nl];
         int F = Climate.F;
@@ -392,7 +400,7 @@ public final class Hydro {
                 pts = new float[]{(float) x, (float) z, 1f};
             }
             int ci = Math.min(nc - 1, cz / F) * nc + Math.min(nc - 1, cx / F);
-            double evap = climateEvap[ci] / 1000.0 * MAGNIFY / GAME_YEAR_S;   // m per game second
+            double evap = climateEvap[ci] / 1000.0 * magnify() / GAME_YEAR_S;   // m per game second
             // the catchment's lag (a linear reservoir), compressed like the rain: ~1 game minute per 100 m of catchment
             double tau = Math.max(60, Math.min(1800, Math.sqrt(catchArea) * 0.6));
             lakes[L] = new Lake(cx, cz, bed[L], spill[L], down[L], areas.get(L), q[L], evap, pts, tau);

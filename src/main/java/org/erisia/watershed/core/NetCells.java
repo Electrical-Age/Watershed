@@ -15,7 +15,23 @@ public final class NetCells {
      * trickle (w = 2.5 sqrt(0.01) = 0.25 blocks); Baughn chose 0.03 for buildable land (about half the stream length of
      * 0.01; tools/hydro/density.py). Set from the server config before a compute.
      */
-    public static volatile float channelQ = 0.03f;
+    public static final float BASE_Q = 0.03f;
+    /**
+     * The stream-count knob (config, Baughn 2026-10-24: the number of streams apart from their size): the threshold is
+     * BASE_Q / streams at rainfall 1 (1.5 = 0.02, Baughn's pick). The beds widen by the same factor (widthGain), so the
+     * smallest stream stays as wide whatever the count, and the rivers grow.
+     */
+    public static volatile float streams = 1.5f;
+
+    /** The channel threshold for the current knobs (the rainfall scales the flows, so it scales this too). */
+    public static float threshold() {
+        return (float) (BASE_Q / streams * Hydro.rainfall);
+    }
+
+    /** How much wider beds are than their flow alone gives: the smallest stream keeps its width as the count grows. */
+    public static double widthGain() {
+        return streams;
+    }
     /**
      * Spring chains (first-order streams with no channel or lake upstream) shorter than this (blocks) are dropped,
      * repeatedly, so short stubs don't chop up fields (Argon's review: prune first-order links under 80-120 blocks).
@@ -88,8 +104,8 @@ public final class NetCells {
             out.lakeLevels[i] = lv[ord[i]];
         }
         Arrays.sort(out.marshKeys);
-        // channels: cells with Q >= channelQ, outside lakes and outlets; chains between heads (not exactly one channel donor)
-        float minQ = channelQ;
+        // channels: cells with Q >= threshold(), outside lakes and outlets; chains between heads (not exactly one channel donor)
+        float minQ = threshold();
         boolean[] ch = new boolean[nn];
         for (int i = 0; i < nn; i++) ch[i] = r.q[i] >= minQ && !Float.isNaN(p.height[i]) && p.outlet[i] == 0 && !lakeCell[i];
         int[] up = new int[nn];

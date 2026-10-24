@@ -17,7 +17,9 @@ public final class FlowStats {
     public static final FlowStats MEASURED = new FlowStats(new double[]{27.65, 27.61, 27.24, 22.79, 11.36, 4.86, 3.45, 3.45});
     /** Mean runoff per m² (m³/s, at the streams' pace: ~0.4 m/year x the rain magnifier): a stream's catchment from its
      *  mean flow. */
-    public static final double RUNOFF = 0.4 * Hydro.MAGNIFY / Hydro.GAME_YEAR_S;
+    public static double runoff() {
+        return 0.4 * Hydro.magnify() / Hydro.GAME_YEAR_S;
+    }
 
     public FlowStats() {
     }
@@ -30,9 +32,10 @@ public final class FlowStats {
      *  the rest): Baughn, "high flow also tends to move faster". */
     public static final double WIDTH_EXP = 0.26;
 
-    /** A stream's bed width (blocks) for mean flow q (m³/s): the mean width 2.5 sqrt(q), widened to its p99 flow. */
+    /** A stream's bed width (blocks) for mean flow q (m³/s): the mean width 2.5 sqrt(q x NetCells.widthGain()), widened
+     *  to its p99 flow. */
     public static double bedWidth(double q) {
-        return 2.5 * Math.sqrt(q) * Math.pow(MEASURED.factor(q / RUNOFF), WIDTH_EXP);
+        return 2.5 * Math.sqrt(q * NetCells.widthGain()) * Math.pow(MEASURED.factor(q / runoff()), WIDTH_EXP);
     }
 
     /** The mean flow of a bed bedWidth wide (bedWidth inverted, by bisection in log q). */
@@ -52,7 +55,7 @@ public final class FlowStats {
 
     /** How wide a stream's water runs in its bed (0..1 of the bed) when its catchment's wetness is w (mean 1). */
     public static double waterWidth(double bedWidth, double w) {
-        double f = MEASURED.factor(meanFlow(bedWidth) / RUNOFF);
+        double f = MEASURED.factor(meanFlow(bedWidth) / runoff());
         return Math.max(0, Math.min(1, Math.pow(Math.max(0, w) / f, WATER_EXP)));
     }
 

@@ -65,7 +65,8 @@ public final class Offline {
                 rift.add(NetCells.key(Integer.parseInt(p[0]), Integer.parseInt(p[1])));
             }
         }
-        NetCells.channelQ = Float.parseFloat(System.getProperty("watershed.q", Float.toString(NetCells.channelQ)));
+        NetCells.streams = Float.parseFloat(System.getProperty("watershed.streams", Float.toString(NetCells.streams)));
+        Hydro.rainfall = Double.parseDouble(System.getProperty("watershed.rainfall", Double.toString(Hydro.rainfall)));
         NetCells.minSpring = Integer.getInteger("watershed.minSpring", NetCells.minSpring);
         Result r = run(c, table, watery, rift, 20261021L, msg -> System.err.println(msg));
         long t1 = System.currentTimeMillis();
@@ -162,10 +163,10 @@ public final class Offline {
         Prep p = new Prep(c, watery, rift);
         log.accept("prep " + (System.currentTimeMillis() - t) + " ms");
         t = System.currentTimeMillis();
-        Routing r = new Routing(p.height, p.outlet, cl.runoff, c.n, c.n, Cells.CELL, 9.55);
+        Routing r = new Routing(p.height, p.outlet, cl.runoff, c.n, c.n, Cells.CELL, Hydro.magnify());
         Basins b = new Basins(p.height, r.filled, p.outlet, c.n);
         int holes = b.swallowHoles(p.height, p.outlet);
-        r = new Routing(p.height, p.outlet, cl.runoff, c.n, c.n, Cells.CELL, 9.55);
+        r = new Routing(p.height, p.outlet, cl.runoff, c.n, c.n, Cells.CELL, Hydro.magnify());
         b = new Basins(p.height, r.filled, p.outlet, c.n);
         log.accept("routing x2 " + (System.currentTimeMillis() - t) + " ms, " + holes + " swallow holes, " + b.count + " basins");
         t = System.currentTimeMillis();
