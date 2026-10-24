@@ -57,8 +57,10 @@ public final class Prep {
             height[i] = (float) (h[i] + jit[i] * f);
             boolean wb = c.biome[i] >= 0 && c.biome[i] < watery.length && watery[c.biome[i]];
             if (c.surf[i] > 0) water[i] = 1;
-            // (ocean and river biomes at sea level count as sea even where kelp or seagrass hides the water)
-            if (wb && c.ground[i] <= 63) outlet[i] = 1;
+            // (ocean and river biomes at sea level count as sea even where kelp or seagrass hides the water; so does any
+            // water at sea level, whatever its biome: Terralith's rivers and bays in land biomes became "lakes", one
+            // drained to its floor by a ruin under it, Baughn at (2130, -1784))
+            if ((wb || c.surf[i] > 0) && c.ground[i] <= 63) outlet[i] = 1;
         }
     }
 }

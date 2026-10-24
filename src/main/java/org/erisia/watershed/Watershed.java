@@ -524,6 +524,9 @@ public final class Watershed {
                 // (an exclusion circle, round a base or a logout spot, too: Baughn saw a wall at one's edge)
                 int wt = Lakes.active() ? Lakes.waterTop(hl) : waterTop(lake, network.lakeLevel(x, z));
                 if (!(inStructure(boxes, x, top, z) || network.excluded(x + 0.5, z + 0.5)) || wt <= top) continue;
+                // (already under water there, as generated: an ocean ruin or shipwreck in a sea-level lake. Capping the
+                // lake at its floor drained a whole bay 16 blocks down, Baughn at (2130, -1784))
+                if (level.getBlockState(new BlockPos(x, top + 1, z)).is(Blocks.WATER)) continue;
                 caps.put(lake, top);
                 lowered = true;
                 try {
