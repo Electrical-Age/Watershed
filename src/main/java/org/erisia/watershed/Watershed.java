@@ -633,6 +633,7 @@ public final class Watershed {
                 // wetland round the brooks, not over them (AdventurAgent: a groove stopped short where it entered a marsh)
                 if (pieces.isEmpty()) {
                     if (network.marsh(x, z) && !cold) changed += Wetland.paint(level, x, top, z);
+                    else if (!cold && !segs.isEmpty()) changed += Shaper.bank(level, network, x, top, z);
                     continue;
                 }
                 // the bed's level from the profile, the ground dug or filled to it; only where the stream's line passes
@@ -648,6 +649,7 @@ public final class Watershed {
                 Shaper.Fall fall = yb == pb.y() ? Shaper.cascadeIn(network, x, z, pb) : null;
                 if (fall != null && fall.top() - yb >= 2) level.setBlock(new BlockPos(x, yb, z), Blocks.GRAVEL.defaultBlockState(), 2 | 16);
                 streamBed(level, x, yb, z, pieces);
+                if (level.getBlockEntity(new BlockPos(x, yb, z)) instanceof StreamBedEntity e) e.setSpeed(fall != null ? 2 : Shaper.speed(network, x, z, pb));
                 if (fall != null) Shaper.fall(level, x, yb, z, fall, pieces);   // (under a drop: the falling water over the bed)
             }
         if (changed > 0) c.markUnsaved();

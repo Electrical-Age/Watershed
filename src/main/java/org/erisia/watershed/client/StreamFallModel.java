@@ -7,6 +7,7 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.resources.model.ModelBaker;
 import net.minecraft.client.resources.model.ResolvableModel;
 import net.minecraft.client.resources.model.SimpleModelWrapper;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.resources.model.geometry.QuadCollection;
 import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.core.BlockPos;
@@ -103,7 +104,7 @@ public final class StreamFallModel implements DynamicBlockStateModel {
         Direction e0 = x ? Direction.NORTH : Direction.WEST, e1 = x ? Direction.SOUTH : Direction.EAST;
         for (Direction f : new Direction[]{d.getOpposite(), e0, e1, Direction.UP}) {
             if (f == Direction.UP && !top) continue;
-            q.reset().setSprite(f == Direction.UP ? water : flow, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);
+            q.reset().setSprite(f == Direction.UP ? water : flow, com.mojang.blaze3d.platform.Transparency.TRANSLUCENT).setTintIndex(1).setColor(0xFFD4D4D4);
             q.setCubeFace(f, new Vector3f(x0, 0, z0), new Vector3f(x1, y1, z1));
             q.bakeUvsFromPosition();
             q.setAmbientOcclusion(false);
@@ -119,6 +120,6 @@ public final class StreamFallModel implements DynamicBlockStateModel {
 
     @Override
     public int materialFlags() {
-        return 0;
+        return BakedQuad.FLAG_TRANSLUCENT | BakedQuad.FLAG_ANIMATED;
     }
 }

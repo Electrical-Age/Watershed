@@ -35,6 +35,17 @@ public class StreamBedBlock extends Block implements EntityBlock {
         return st;
     }
 
+    /** White flecks on fast water (Baughn: particles on fast-moving water): splashes over the stream's middle. */
+    @Override
+    public void animateTick(BlockState state, Level level, BlockPos pos, net.minecraft.util.RandomSource random) {
+        if (!(level.getBlockEntity(pos) instanceof StreamBedEntity e) || e.speed < 2 || e.pieces.length < 5 || random.nextInt(3) != 0) return;
+        int i = random.nextInt(e.pieces.length / 5) * 5;
+        float t = random.nextFloat();
+        double x = e.pieces[i] + (e.pieces[i + 2] - e.pieces[i]) * t, z = e.pieces[i + 1] + (e.pieces[i + 3] - e.pieces[i + 1]) * t;
+        if (x < 0 || x > 1 || z < 0 || z > 1) return;
+        level.addParticle(net.minecraft.core.particles.ParticleTypes.SPLASH, pos.getX() + x, pos.getY() + 0.97, pos.getZ() + z, 0, 0, 0);
+    }
+
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
         if (!level.isClientSide() && !player.isCreative() && level.getBlockEntity(pos) instanceof StreamBedEntity e && e.host != null

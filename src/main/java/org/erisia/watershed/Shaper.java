@@ -50,6 +50,16 @@ final class Shaper {
         return l > 1e-6 && (dx * d.getStepX() + dz * d.getStepZ()) / l > 0.3;
     }
 
+    /** How fast the stream runs at a column: its bed's fall from 3 blocks up to 3 blocks down the stream (0 none, 1 a block, 2 more). */
+    static int speed(Network net, int x, int z, Bed b) {
+        double dx = b.seg().x2() - b.seg().x1(), dz = b.seg().z2() - b.seg().z1(), l = Math.hypot(dx, dz);
+        if (l < 1e-6) return 1;
+        Bed up = bedAt(net, (int) Math.floor(x + 0.5 - 3 * dx / l), (int) Math.floor(z + 0.5 - 3 * dz / l));
+        Bed dn = bedAt(net, (int) Math.floor(x + 0.5 + 3 * dx / l), (int) Math.floor(z + 0.5 + 3 * dz / l));
+        int fall = (up != null ? up.y() : b.y()) - (dn != null ? dn.y() : b.y());
+        return Math.max(0, Math.min(2, fall));
+    }
+
     /** A drop into a column: the upper bed's level and the side it is on. */
     record Fall(int top, Direction from) {
     }
@@ -147,5 +157,36 @@ final class Shaper {
                 .setValue(StreamFallBlock.TOP, yy == f.top()), 2 | 16);
             if (level.getBlockEntity(p) instanceof StreamBedEntity e) e.set(null, arr);
         }
+    }
+
+    /** A hash of a column, 0..1 (deterministic: chunks agree whatever order they are painted in). */
+    static float hash(int x, int z, int salt) {
+        return Wetland.hash(x, z, salt);
+    }
+
+    /**
+     * A bank (Baughn: grass beside running water wouldn't look the same): some grass within two blocks of a stream's line
+     * becomes coarse dirt, rooted dirt, moss or mud, now and then with a fern or grass on it. From the network alone.
+     * Returns the blocks changed.
+     */
+    static int bank(ServerLevel level, Network net, int x, int top, int z) {
+        int near = 3;
+        for (int dx = -2; dx <= 2 && near > 1; dx++)
+            for (int dz = -2; dz <= 2; dz++)
+                if ((dx != 0 || dz != 0) && bedAt(net, x + dx, z + dz) != null) near = Math.min(near, Math.max(Math.abs(dx), Math.abs(dz)));
+        if (near > 2 || hash(x, z, 41) > (near == 1 ? 0.4f : 0.15f)) return 0;
+        BlockPos p = new BlockPos(x, top, z);
+        BlockState g = level.getBlockState(p);
+        if (!g.is(Blocks.GRASS_BLOCK) && !g.is(Blocks.PODZOL)) return 0;
+        float h = hash(x, z, 43);
+        BlockState with = h < 0.35f ? Blocks.COARSE_DIRT.defaultBlockState() : h < 0.55f ? Blocks.ROOTED_DIRT.defaultBlockState()
+            : h < 0.8f ? Blocks.MOSS_BLOCK.defaultBlockState() : Blocks.MUD.defaultBlockState();
+        level.setBlock(p, with, 2 | 16);
+        BlockPos up = p.above();
+        BlockState a = level.getBlockState(up);
+        if (a.isAir() && hash(x, z, 47) < 0.3f && !with.is(Blocks.MUD))
+            level.setBlock(up, (with.is(Blocks.MOSS_BLOCK) ? Blocks.FERN : Blocks.SHORT_GRASS).defaultBlockState(), 2 | 16);
+        else if (!a.isAir() && !a.is(Blocks.FERN) && Watershed.clearable(a) && with.is(Blocks.MUD)) level.setBlock(up, Blocks.AIR.defaultBlockState(), 2 | 16);
+        return 1;
     }
 }

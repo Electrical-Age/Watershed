@@ -1,5 +1,6 @@
 package org.erisia.watershed.client;
 
+import com.mojang.blaze3d.platform.Transparency;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
@@ -25,15 +26,32 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The stream bed's model: the ground block it replaced (its own face quads and tint), with a groove two pixels deep
- * along the stream's pieces (StreamBedEntity: a 16x16 pixel mask of everything within width/2 of a piece), its
- * floor and walls in the ground's textures, and water half a pixel under the top (the still water sprite, tint 1:
- * the biome's water colour, StreamBedColors). Blockstate: {"type": "watershed:stream_bed"}.
+ * The stream bed's model: the ground block it replaced (its own faces and tint) with the stream's bed cut into its top,
+ * drawn a pixel at a time on the block's 16 x 16 grid (Baughn 2026-10-24: the single-voxel edges looked too clean; a
+ * variable, U-ish bed, texture variation, still Minecraft):
+ * <ul>
+ *   <li>the bed: pixels within the stream's half-width of its pieces (StreamBedEntity), the half-width wobbling a pixel or
+ *       two by a smooth noise on world pixel coordinates, so neighbouring beds agree;</li>
+ *   <li>U-shaped: a pixel's depth falls off from the stream's middle to a pixel at its edge (DEPTH for a brook, more for
+ *       a wider stream), so the dry margins step down;</li>
+ *   <li>its floor a mix of vanilla textures in patches (gravel, coarse dirt, sand, mud, clay, cobblestone) chosen by a
+ *       noise and by how fast the stream runs there (StreamBedEntity.SPEED);</li>
+ *   <li>water half a pixel under the top over the pixels the flow covers (FlowStats.waterWidth), translucent, the biome's
+ *       water colour (tint 1);</li>
+ *   <li>every pixel a column: its top (ground or bed floor), the risers to its lower neighbours inside the block, and on
+ *       the block's edge its outward face up to its own height (a lower neighbour, bed or air, sees it; no two faces
+ *       share a plane facing the same way, which z-fought).</li>
+ * </ul>
+ * Blockstate: {"type": "watershed:stream_bed"}.
  */
 public final class StreamBedModel implements DynamicBlockStateModel {
     public static final Identifier ID = Identifier.fromNamespaceAndPath("watershed", "stream_bed");
-    static final int DEPTH = 2;   // pixels
+    static final int DEPTH = 2;   // pixels, a brook's middle
     static final float WATER = 15.2f / 16;   // (high in the groove: low ones read as cracks)
+
+    /** The floor textures, in the order of the indices below. */
+    static final String[] FLOORS = {"gravel", "coarse_dirt", "sand", "mud", "clay", "cobblestone"};
+    static final int GRAVEL = 0, COARSE = 1, SAND = 2, MUD = 3, CLAY = 4, COBBLE = 5;
 
     public record Unbaked() implements CustomUnbakedBlockStateModel {
         public static final MapCodec<Unbaked> CODEC = MapCodec.unit(new Unbaked());
@@ -50,52 +68,120 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         @Override
         public BlockStateModel bake(ModelBaker baker) {
             Material.Baked water = baker.materials().get(new Material(Identifier.withDefaultNamespace("block/water_still")), () -> "watershed:stream_bed");
-            Material.Baked flow = baker.materials().get(new Material(Identifier.withDefaultNamespace("block/water_flow")), () -> "watershed:stream_bed");
             Material.Baked dirt = baker.materials().get(new Material(Identifier.withDefaultNamespace("block/dirt")), () -> "watershed:stream_bed");
-            return new StreamBedModel(water, flow, dirt);
+            Material.Baked[] floors = new Material.Baked[FLOORS.length];
+            for (int i = 0; i < floors.length; i++)
+                floors[i] = baker.materials().get(new Material(Identifier.withDefaultNamespace("block/" + FLOORS[i])), () -> "watershed:stream_bed");
+            return new StreamBedModel(water, dirt, floors);
         }
     }
 
-    private final Material.Baked water, flow, particle;
+    private final Material.Baked water, particle;
+    private final Material.Baked[] floors;
 
-    StreamBedModel(Material.Baked water, Material.Baked flow, Material.Baked particle) {
+    StreamBedModel(Material.Baked water, Material.Baked particle, Material.Baked[] floors) {
         this.water = water;
-        this.flow = flow;
         this.particle = particle;
+        this.floors = floors;
+    }
+
+    /** Smooth value noise on world pixel coordinates, features about `scale` pixels, 0..1. */
+    static float noise(int wx, int wz, int scale, int salt) {
+        float fx = wx / (float) scale, fz = wz / (float) scale;
+        int ix = (int) Math.floor(fx), iz = (int) Math.floor(fz);
+        float u = fx - ix, v = fz - iz;
+        u = u * u * (3 - 2 * u);
+        v = v * v * (3 - 2 * v);
+        float a = hash(ix, iz, salt), b = hash(ix + 1, iz, salt), c = hash(ix, iz + 1, salt), d = hash(ix + 1, iz + 1, salt);
+        return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
+    }
+
+    static float hash(int x, int z, int salt) {
+        int h = x * 0x27d4eb2d ^ z * 0x165667b1 ^ salt * 0x61c88647;
+        h ^= h >>> 15;
+        h *= 0x2c1b3c6d;
+        h ^= h >>> 12;
+        return (h & 0xFFFFFF) / (float) 0x1000000;
     }
 
     /**
-     * The groove: pixels within width/2 of a piece, on an 18x18 grid: the block's 16x16 and a pixel of each neighbour
-     * round it, so a wall is drawn at the block's edge only where the neighbour's groove doesn't go on (AdventurAgent:
-     * reddish slivers at the seams, holes into the block where the two grooves didn't line up). Index (px+1)*18 + pz+1.
+     * Per pixel of the 18 x 18 grid (the block's 16 x 16 and a pixel of each neighbour round it; index (px+1)*18 + pz+1):
+     * how far into the bed it is, 0 at the bank to 1 in the stream's middle, or -1 outside. The half-width wobbles by
+     * +-1.5 pixels (noise on world pixels: bx, bz are the block's coordinates; 0, 0 for none), and is at least 1.5 pixels
+     * (thinner read as a black crack, AdventurAgent). scale, per piece, narrows it (the water's width within the bed).
      */
-    static boolean[] mask(float[] p) {
-        boolean[] m = new boolean[18 * 18];
+    static float[] bed(float[] p, int bx, int bz, boolean wobble, float[] scale) {
+        float[] in = new float[18 * 18];
+        java.util.Arrays.fill(in, -1);
+        if (p == null) return in;
         for (int i = 0; i + 4 < p.length; i += 5) {
-            double x1 = p[i], z1 = p[i + 1], x2 = p[i + 2], z2 = p[i + 3], r = Math.max(1.5 / 16, p[i + 4] / 2);   // (at least 3 px: thinner read as a black crack, AdventurAgent)
+            double x1 = p[i], z1 = p[i + 1], x2 = p[i + 2], z2 = p[i + 3];
+            double r0 = Math.max(1.5 / 16, p[i + 4] / 2) * (scale == null ? 1 : scale[i / 5]);
+            if (r0 <= 0.01) continue;
+            double dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz;
             for (int px = -1; px <= 16; px++)
                 for (int pz = -1; pz <= 16; pz++) {
                     double x = (px + 0.5) / 16, z = (pz + 0.5) / 16;
-                    double dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz;
                     double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((x - x1) * dx + (z - z1) * dz) / l2));
                     double ex = x1 + t * dx - x, ez = z1 + t * dz - z;
-                    if (ex * ex + ez * ez <= r * r) m[(px + 1) * 18 + pz + 1] = true;
+                    double r = wobble ? Math.max(1.5 / 16, r0 + (noise(bx * 16 + px, bz * 16 + pz, 5, 11) - 0.5) * 3 / 16) : r0;
+                    double f = 1 - Math.sqrt(ex * ex + ez * ez) / r;
+                    int k = (px + 1) * 18 + pz + 1;
+                    if (f >= 0 && f > in[k]) in[k] = (float) f;
                 }
         }
+        return in;
+    }
+
+    /** The groove (any pixel in the bed) of plain pieces, no wobble: for the falls. */
+    static boolean[] mask(float[] p) {
+        float[] b = bed(p, 0, 0, false, null);
+        boolean[] m = new boolean[b.length];
+        for (int i = 0; i < b.length; i++) m[i] = b[i] >= 0;
         return m;
     }
 
-    /** Where the water runs in the groove m: as wide as the flow at wetness wet (m itself without a wetness yet). */
+    /** The water's share of each piece's width at wetness wet (FlowStats), or null for the whole bed (no wetness yet). */
+    static float[] waterScale(float[] pieces, Float wet) {
+        if (pieces == null || wet == null) return null;
+        float[] f = new float[pieces.length / 5];
+        for (int i = 0; i < f.length; i++) f[i] = (float) org.erisia.watershed.core.FlowStats.waterWidth(pieces[i * 5 + 4], wet);
+        return f;
+    }
+
+    /** Where the water runs in the groove m (the falls' sheets): as wide as the flow at wetness wet. */
     static boolean[] waterMask(float[] pieces, Float wet, boolean[] m) {
-        if (pieces == null || wet == null) return m;
-        float[] wp = pieces.clone();
-        boolean any = false;
-        for (int i = 0; i + 4 < wp.length; i += 5) {
-            double f = org.erisia.watershed.core.FlowStats.waterWidth(pieces[i + 4], wet);
-            wp[i + 4] = (float) (pieces[i + 4] * f);
-            any |= f > 0.02;
-        }
-        return any ? mask(wp) : new boolean[18 * 18];
+        float[] s = waterScale(pieces, wet);
+        if (s == null) return m;
+        float[] b = bed(pieces, 0, 0, false, s);
+        boolean[] w = new boolean[b.length];
+        for (int i = 0; i < b.length; i++) w[i] = b[i] >= 0;
+        return w;
+    }
+
+    static boolean at(boolean[] m, int px, int pz) {
+        return m[(px + 1) * 18 + pz + 1];
+    }
+
+    static float at(float[] m, int px, int pz) {
+        return m[(px + 1) * 18 + pz + 1];
+    }
+
+    /** The bed's depth in its middle (pixels): wider streams cut deeper. */
+    static int maxDepth(float[] p) {
+        float w = 0;
+        if (p != null) for (int i = 4; i < p.length; i += 5) w = Math.max(w, p[i]);
+        return w < 1 ? DEPTH : w < 2.5 ? DEPTH + 1 : DEPTH + 2;
+    }
+
+    /** A bed pixel's floor texture: patches by noise, the mix by speed (0 slow .. 2 fast) and the ground it cuts. */
+    static int floorOf(int wx, int wz, int speed, BlockState host) {
+        float n = noise(wx, wz, 3, 23), h = hash(wx, wz, 29);
+        if (host.is(Blocks.SAND) || host.is(Blocks.RED_SAND)) return n < 0.7f ? SAND : GRAVEL;
+        if (host.is(Blocks.GRAVEL) || speed >= 2) return n < 0.55f ? GRAVEL : n < 0.8f ? COBBLE : h < 0.5f ? COARSE : GRAVEL;
+        if (speed == 1) return n < 0.4f ? GRAVEL : n < 0.75f ? COARSE : SAND;
+        if (host.is(Blocks.MUD)) return n < 0.6f ? MUD : CLAY;
+        return n < 0.3f ? MUD : n < 0.55f ? CLAY : n < 0.8f ? COARSE : SAND;
     }
 
     @Override
@@ -103,12 +189,14 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         var data = level.getModelData(pos);
         BlockState host = data.get(StreamBedEntity.HOST);
         float[] pieces = data.get(StreamBedEntity.PIECES);
+        Integer sp = data.get(StreamBedEntity.SPEED);
+        int speed = sp == null ? 1 : sp;
         if (host == null) host = Blocks.DIRT.defaultBlockState();
         List<BlockStateModelPart> hp = new ArrayList<>();
         net.minecraft.client.Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(host).collectParts(level, pos, host, random, hp);
-        BakedQuad[] face = new BakedQuad[6];
         // per side the host's first quad; on the sides an untinted one if there is (a grass block's sides are dirt plus a
         // tinted overlay: drawn alone, the overlay made bright lime strips along the grooves, AdventurAgent)
+        BakedQuad[] face = new BakedQuad[6];
         for (Direction d : Direction.values())
             for (BlockStateModelPart p : hp) {
                 var qs = p.getQuads(d);
@@ -124,119 +212,66 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 face[d.get3DDataValue()] = pick;
                 break;
             }
-        boolean[] m = pieces == null ? new boolean[18 * 18] : mask(pieces);
-        // the water: as wide as the flow (Baughn: beds sized for the p99 flow, usually running below their banks)
-        boolean[] wm = waterMask(pieces, data.get(StreamBedEntity.WET), m);
+        int bx = pos.getX(), bz = pos.getZ();
+        float[] in = bed(pieces, bx, bz, true, null);
+        float[] wet = bed(pieces, bx, bz, true, waterScale(pieces, data.get(StreamBedEntity.WET)));
+        int dmax = maxDepth(pieces);
+        // each pixel's height in pixels: 16 outside the bed, else 16 - its depth (1 at the bank .. dmax in the middle)
+        int[] ht = new int[18 * 18];
+        for (int k = 0; k < ht.length; k++) ht[k] = in[k] < 0 ? 16 : 16 - Math.max(1, Math.min(dmax, 1 + (int) Math.floor(in[k] * dmax)));
         QuadCollection.Builder qb = new QuadCollection.Builder();
         MutableQuad q = new MutableQuad();
-        // the ground's bottom whole; its sides whole below the groove, and above it only where the groove doesn't reach
-        // the edge (a stream bed doesn't occlude its neighbours, so a full side would stand across the next bed's groove)
-        float floor = 1 - DEPTH / 16f;
-        for (Direction d : Direction.values()) {
-            if (d == Direction.UP || face[d.get3DDataValue()] == null) continue;
-            BakedQuad src = face[d.get3DDataValue()];
-            if (d == Direction.DOWN) {
-                box(q, qb, src, d, 0, 0, 0, 1, 0, 1, true);
-                continue;
-            }
-            box(q, qb, src, d, 0, 0, 0, 1, floor, 1, true);
-            var nb = level.getBlockState(pos.relative(d)).getBlock();
-            boolean bedNext = nb instanceof org.erisia.watershed.StreamBedBlock || nb instanceof org.erisia.watershed.StreamFallBlock;   // (or over the lip of a fall)
-            for (int i = 0; i < 16; i++) {
-                int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
-                float a0 = i / 16f, a1 = (i + 1) / 16f, top1 = 1;
-                if (at(m, px, pz)) {
-                    if (bedNext) continue;   // (the groove goes on into the next bed, or over a fall's lip)
-                    top1 = at(wm, px, pz) ? WATER : 1;   // (closed; where water runs, up to its surface, which spills over)
-                }
-                if (d.getAxis() == Direction.Axis.X) box(q, qb, src, d, 0, floor, a0, 1, top1, a1, !at(m, px, pz));
-                else box(q, qb, src, d, a0, floor, 0, a1, top1, 1, !at(m, px, pz));
-            }
-        }
         BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
-        // the top and the groove's floor a pixel a quad: strips of different lengths side by side met in T-junctions, whose
-        // cracks showed as dotted black lines (AdventurAgent's 'teeth')
-        if (top != null)
-            for (int px = 0; px < 16; px++)
-                for (int pz = 0; pz < 16; pz++) {
-                    float x0 = px / 16f, x1 = (px + 1) / 16f, z0 = pz / 16f, z1 = (pz + 1) / 16f;
-                    if (!at(m, px, pz)) box(q, qb, top, Direction.UP, x0, 1, z0, x1, 1, z1, true);
-                    else box(q, qb, top, Direction.UP, x0, floor, z0, x1, floor, z1, false);
-                }
-        // the water, where the flow reaches
-        for (int px = 0; px < 16; px++) {
-            int pz = 0;
-            while (pz < 16) {
-                boolean g = at(wm, px, pz);
-                int z0 = pz;
-                while (pz < 16 && at(wm, px, pz) == g) pz++;
-                float x0 = px / 16f, x1 = (px + 1) / 16f, za = z0 / 16f, zb = pz / 16f;
-                if (g) {
-                    q.reset().setSprite(water, com.mojang.blaze3d.platform.Transparency.NONE).setTintIndex(1).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
-                    q.setCubeFace(Direction.UP, x0, WATER, za, x1, WATER, zb);
-                    q.bakeUvsFromPosition();
-                    q.setAmbientOcclusion(false);   // (Baughn: dark spots in the water)
-                    qb.addUnculledFace(q.toBakedQuad());
+        if (face[Direction.DOWN.get3DDataValue()] != null) box(q, qb, face[Direction.DOWN.get3DDataValue()], Direction.DOWN, 0, 0, 0, 1, 0, 1, true);
+        for (int px = 0; px < 16; px++)
+            for (int pz = 0; pz < 16; pz++) {
+                int h = ht[(px + 1) * 18 + pz + 1];
+                float x0 = px / 16f, x1 = (px + 1) / 16f, z0 = pz / 16f, z1 = (pz + 1) / 16f, y = h / 16f;
+                boolean bedPx = h < 16;
+                int fl = bedPx ? floorOf(bx * 16 + px, bz * 16 + pz, speed, host) : -1;
+                // its top: the ground's, or the bed's floor
+                if (!bedPx) {
+                    if (top != null) box(q, qb, top, Direction.UP, x0, 1, z0, x1, 1, z1, true);
+                } else flat(q, qb, floors[fl], Direction.UP, x0, y, z0, x1, y, z1);
+                // its sides down to each lower neighbour inside the block; on the block's edge, down to the bottom
+                for (Direction d : Direction.Plane.HORIZONTAL) {
+                    int nx = px + d.getStepX(), nz = pz + d.getStepZ();
+                    boolean edge = nx < 0 || nx > 15 || nz < 0 || nz > 15;
+                    int nh = edge ? 0 : ht[(nx + 1) * 18 + nz + 1];
+                    if (nh >= h) continue;
+                    float lo = nh / 16f;
+                    float fx0 = d == Direction.EAST ? x1 : x0, fx1 = d == Direction.WEST ? x0 : x1;
+                    float fz0 = d == Direction.SOUTH ? z1 : z0, fz1 = d == Direction.NORTH ? z0 : z1;
+                    if (edge) {
+                        // the block's own side, as the host draws it (culled against a full block)
+                        BakedQuad src = face[d.get3DDataValue()];
+                        if (src != null) box(q, qb, src, d, fx0, 0, fz0, fx1, y, fz1, true);
+                    } else if (!bedPx) {
+                        if (side != null) wall(q, qb, side, d, fx0, lo, fz0, fx1, y, fz1);   // (the bank)
+                    } else flat(q, qb, floors[fl], d, fx0, lo, fz0, fx1, y, fz1);   // (a step in the bed)
                 }
             }
-        }
-        // the groove's walls: where a groove pixel meets ground, a wall in the ground's side texture; on the block's edge
-        // only where the neighbour isn't a full block (its own face is there: both drawn z-fought, Baughn), inset a hair
-        // (a neighbouring bed closes it with its own side, which our inset wall z-fought: AdventurAgent's black teeth)
-        boolean[] solid = new boolean[4];
-        for (Direction d : Direction.Plane.HORIZONTAL) {
-            BlockState ns = level.getBlockState(pos.relative(d));
-            solid[d.get2DDataValue()] = ns.isSolidRender() || ns.getBlock() instanceof org.erisia.watershed.StreamBedBlock;
-        }
-        if (side != null)
-            for (int px = 0; px < 16; px++)
-                for (int pz = 0; pz < 16; pz++) {
-                    if (!at(m, px, pz)) continue;
-                    float x0 = px / 16f, x1 = (px + 1) / 16f, z0 = pz / 16f, z1 = (pz + 1) / 16f;
-                    if (!at(m, px - 1, pz) && !(px == 0 && solid[Direction.WEST.get2DDataValue()]))
-                        wall(q, qb, side, Direction.EAST, inset(x0), z0, inset(x0), z1, floor);
-                    if (!at(m, px + 1, pz) && !(px == 15 && solid[Direction.EAST.get2DDataValue()]))
-                        wall(q, qb, side, Direction.WEST, inset(x1), z0, inset(x1), z1, floor);
-                    if (!at(m, px, pz - 1) && !(pz == 0 && solid[Direction.NORTH.get2DDataValue()]))
-                        wall(q, qb, side, Direction.SOUTH, x0, inset(z0), x1, inset(z0), floor);
-                    if (!at(m, px, pz + 1) && !(pz == 15 && solid[Direction.SOUTH.get2DDataValue()]))
-                        wall(q, qb, side, Direction.NORTH, x0, inset(z1), x1, inset(z1), floor);
-                }
+        // the water, where the flow reaches: translucent, so the bed shows through
+        for (int px = 0; px < 16; px++)
+            for (int pz = 0; pz < 16; pz++) {
+                if (at(wet, px, pz) < 0 || ht[(px + 1) * 18 + pz + 1] >= 16) continue;
+                q.reset().setSprite(water, Transparency.TRANSLUCENT).setTintIndex(1).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
+                q.setCubeFace(Direction.UP, px / 16f, WATER, pz / 16f, (px + 1) / 16f, WATER, (pz + 1) / 16f);
+                q.bakeUvsFromPosition();
+                q.setAmbientOcclusion(false);   // (Baughn: dark spots in the water)
+                qb.addUnculledFace(q.toBakedQuad());
+            }
         parts.add(new SimpleModelWrapper(qb.build(), true, particle));
     }
 
-    /** A boundary coordinate moved a hair inside the block (0 or 1), anything else as it is. */
-    static float inset(float v) {
-        return v == 0 ? 0.002f : v == 1 ? 0.998f : v;
-    }
-
-    /** A wall facing d, a pixel wide, from the groove floor to the top, at the given edge. */
-    static void wall(MutableQuad q, QuadCollection.Builder qb, BakedQuad src, Direction d, float xa, float za, float xb, float zb, float lo) {
-        q.reset().setFrom(src);
-        q.setCubeFace(d, Math.min(xa, xb), lo, Math.min(za, zb), Math.max(xa, xb), 1, Math.max(za, zb));
+    /** A face d of a box in a vanilla texture: no tint, no AO, shaded as a top (the bed's floor and its steps). */
+    static void flat(MutableQuad q, QuadCollection.Builder qb, Material.Baked m, Direction d, float x0, float y0, float z0, float x1, float y1, float z1) {
+        q.reset().setSprite(m, Transparency.NONE);
+        q.setCubeFace(d, x0, y0, z0, x1, y1, z1);
         q.bakeUvsFromPosition();
-        // from the texture's middle rows, not its top: a grass side's top rows are its green fringe, which lined every
-        // groove in grass with bright lime (AdventurAgent)
-        float dv = q.sprite().getV(0.5f) - q.sprite().getV(0f);
-        for (int i = 0; i < 4; i++) q.setUv(i, q.u(i), q.v(i) + dv);
-        q.setTintIndex(-1);   // (a grass block's side has no tint; its top's tint would turn the dirt green)
-        q.setAmbientOcclusion(false);   // (AdventurAgent: AO made the 2-pixel walls near black)
-        q.setShadeOverride(Direction.UP);   // (and the faces turned from the light stayed a dark sawtooth: shade them as tops)
+        q.setAmbientOcclusion(false);
+        q.setShadeOverride(Direction.UP);
         qb.addUnculledFace(q.toBakedQuad());
-    }
-
-    /** Does a piece run out of the block towards side d (its direction, x1 to x2, is downstream)? */
-    static boolean downstream(float[] p, Direction d) {
-        if (p == null) return false;
-        for (int i = 0; i + 4 < p.length; i += 5) {
-            double dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], l = Math.hypot(dx, dz);
-            if (l > 1e-6 && (dx * d.getStepX() + dz * d.getStepZ()) / l > 0.2) return true;
-        }
-        return false;
-    }
-
-    static boolean at(boolean[] m, int px, int pz) {
-        return m[(px + 1) * 18 + pz + 1];
     }
 
     static void box(MutableQuad q, QuadCollection.Builder qb, BakedQuad src, Direction d, float x0, float y0, float z0, float x1, float y1, float z1,
@@ -248,6 +283,20 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         else qb.addUnculledFace(q.toBakedQuad());
     }
 
+    /** A bank's face d in the ground's side texture, from its middle rows (a grass side's top rows are its green fringe,
+     *  which lined every groove in grass with bright lime, AdventurAgent). */
+    static void wall(MutableQuad q, QuadCollection.Builder qb, BakedQuad src, Direction d, float x0, float y0, float z0, float x1, float y1, float z1) {
+        q.reset().setFrom(src);
+        q.setCubeFace(d, x0, y0, z0, x1, y1, z1);
+        q.bakeUvsFromPosition();
+        float dv = q.sprite().getV(0.5f) - q.sprite().getV(0f);
+        for (int i = 0; i < 4; i++) q.setUv(i, q.u(i), q.v(i) + dv);
+        q.setTintIndex(-1);   // (a grass block's side has no tint; its top's tint would turn the dirt green)
+        q.setAmbientOcclusion(false);   // (AdventurAgent: AO made the 2-pixel walls near black)
+        q.setShadeOverride(Direction.UP);   // (and the faces turned from the light stayed a dark sawtooth: shade them as tops)
+        qb.addUnculledFace(q.toBakedQuad());
+    }
+
     @Override
     public Material.Baked particleMaterial() {
         return particle;
@@ -255,6 +304,6 @@ public final class StreamBedModel implements DynamicBlockStateModel {
 
     @Override
     public int materialFlags() {
-        return 0;
+        return BakedQuad.FLAG_TRANSLUCENT | BakedQuad.FLAG_ANIMATED;
     }
 }

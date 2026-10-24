@@ -44,6 +44,19 @@ public class StreamFallBlock extends Block implements EntityBlock {
         return new StreamBedEntity(pos, state);
     }
 
+    /** Splashes and spray where the fall lands (the block over the lower bed), now and then a bubble bursting. */
+    @Override
+    public void animateTick(BlockState state, net.minecraft.world.level.Level level, BlockPos pos, net.minecraft.util.RandomSource random) {
+        if (level.getBlockState(pos.below()).getBlock() instanceof StreamFallBlock) return;
+        Direction d = state.getValue(FACING);
+        double x = pos.getX() + 0.5 + d.getStepX() * 0.3 + (random.nextDouble() - 0.5) * 0.4 * (d.getStepX() == 0 ? 1 : 0.3);
+        double z = pos.getZ() + 0.5 + d.getStepZ() * 0.3 + (random.nextDouble() - 0.5) * 0.4 * (d.getStepZ() == 0 ? 1 : 0.3);
+        for (int k = 0; k < 2; k++)
+            level.addParticle(net.minecraft.core.particles.ParticleTypes.SPLASH, x, pos.getY() + 0.05, z, (random.nextDouble() - 0.5) * 0.1, 0.05, (random.nextDouble() - 0.5) * 0.1);
+        if (random.nextInt(4) == 0)
+            level.addParticle(net.minecraft.core.particles.ParticleTypes.BUBBLE_POP, x, pos.getY() + 0.02, z, 0, 0.01, 0);
+    }
+
     @Override
     protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
         return Shapes.empty();
