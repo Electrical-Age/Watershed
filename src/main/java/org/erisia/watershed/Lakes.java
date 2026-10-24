@@ -331,13 +331,16 @@ public final class Lakes {
     }
 
     static boolean waterPlant(BlockState s) {
-        return s.is(Blocks.SEAGRASS) || s.is(Blocks.TALL_SEAGRASS) || s.is(Blocks.KELP) || s.is(Blocks.KELP_PLANT);
+        // (bubble columns too: magma and geysers under a lake make them, and they stood in the air when it fell, Baughn)
+        return s.is(Blocks.SEAGRASS) || s.is(Blocks.TALL_SEAGRASS) || s.is(Blocks.KELP) || s.is(Blocks.KELP_PLANT)
+            || s.is(Blocks.BUBBLE_COLUMN);
     }
 
     /** Leaves that grew (not placed by a player): a lake takes them like plants. */
     static boolean wildLeaves(BlockState s) {
-        return s.is(net.minecraft.tags.BlockTags.LEAVES) && s.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT)
-            && !s.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT);
+        // (leaves with no persistent flag, as some mods' are, count as grown: Baughn saw leaves left behind)
+        return s.is(net.minecraft.tags.BlockTags.LEAVES) && !(s.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT)
+            && s.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT));
     }
 
     /** What a lake cell may hold and still be the lake's: water, ice, plants, wild leaves, air. Anything else (lava and
@@ -389,7 +392,8 @@ public final class Lakes {
         return n;
     }
 
-    static final int LEAF_REACH = 5;
+    /** Leaves as far as vanilla's decay distance (7) from the tree's wood go with it. */
+    static final int LEAF_REACH = 7;
 
     /** Each lake column in the chunk to its lake's top: water above it out (and water plants and ice), air below it
      *  down to the bed filled; nothing else touched. Excluded columns and structures are left alone. */

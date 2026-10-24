@@ -55,6 +55,9 @@ public final class Watershed {
     static boolean auto;
     static Path dir;
     static Compute compute;
+    /** How far a structure or exclusion circle may lower a lake (blocks); deeper in its basin it is left dry. */
+    static final int MAX_CAP_DROP = 2;
+
     /** Exclusion radius round each logout position (blocks). */
     static final double RADIUS = 96;
 
@@ -527,6 +530,10 @@ public final class Watershed {
                 // (already under water there, as generated: an ocean ruin or shipwreck in a sea-level lake. Capping the
                 // lake at its floor drained a whole bay 16 blocks down, Baughn at (2130, -1784))
                 if (level.getBlockState(new BlockPos(x, top + 1, z)).is(Blocks.WATER)) continue;
+                // (a ruin at the shore lowers the lake a block or two; one deep in its basin is left dry instead of the
+                // lake going: Baughn saw a 140k m² lake vanish 16 blocks down, a second after he arrived)
+                int natural = Lakes.active() ? Lakes.top[hl] : (int) Math.floor(network.lakeLevel(x, z));
+                if (natural - top > MAX_CAP_DROP) continue;
                 caps.put(lake, top);
                 lowered = true;
                 try {
