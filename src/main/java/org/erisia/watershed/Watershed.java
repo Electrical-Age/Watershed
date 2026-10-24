@@ -201,10 +201,6 @@ public final class Watershed {
         else drainQueue.add(k);
     }
 
-    /** Streams this wide and wider are vanilla water; narrower ones stream beds, whose grooves can follow a curve within
-     *  a block (AdventurAgent: a 1-2 wide stream of water blocks stepped in 90-degree jogs). */
-    static final double WIDE = 2.5;
-
     static void tick(ServerTickEvent.Post e) {
         if (network == null) return;
         ServerLevel level = e.getServer().overworld();
@@ -480,14 +476,6 @@ public final class Watershed {
         return false;
     }
 
-    /** The widest segment over (x, z) (a wide stream's segment, for a bed on a slope). */
-    static Network.Segment widest(List<Network.Segment> segs, int x, int z) {
-        Network.Segment best = null;
-        for (Network.Segment s : segs)
-            if (s.width() >= 0 && s.distance(x + 0.5, z + 0.5) <= Math.max(0.5, s.width() / 2) && (best == null || s.width() > best.width())) best = s;
-        return best;
-    }
-
     /** A stream bed in place of the ground block at (x, y, z) (a full block, no block entity), the plant over it gone. */
     static void streamBed(ServerLevel level, int x, int y, int z, java.util.List<Float> pieces) {
         BlockPos p = new BlockPos(x, y, z);
@@ -638,77 +626,29 @@ public final class Watershed {
                     }
                     continue;
                 }
-                double best = 0;
+                // every stream is a bed, at any width, and a spring only where its brook tapers in: vanilla water in a
+                // stream spilled once a neighbouring column was dug a step lower (Baughn saw floods); lakes alone are water
                 java.util.List<Float> pieces = new java.util.ArrayList<>();
-                boolean spring = false;
-                for (Network.Segment s : segs) {
-                    if (s.width() < 0) {   // (a spring marker)
-                        spring |= (int) Math.floor(s.x1()) == x && (int) Math.floor(s.z1()) == z;
-                        continue;
-                    }
-                    if (s.width() >= WIDE) {
-                        if (s.distance(x + 0.5, z + 0.5) <= Math.max(0.5, s.width() / 2)) best = Math.max(best, s.width());
-                    } else clip(s, x, z, pieces);
-                }
+                for (Network.Segment s : segs) if (s.width() >= 0) clip(s, x, z, pieces);
                 // wetland round the brooks, not over them (AdventurAgent: a groove stopped short where it entered a marsh)
-                if (best <= 0 && pieces.isEmpty() && network.marsh(x, z) && !cold) {
-                    changed += Wetland.paint(level, x, top, z);
+                if (pieces.isEmpty()) {
+                    if (network.marsh(x, z) && !cold) changed += Wetland.paint(level, x, top, z);
                     continue;
                 }
-                // where a brook rises: a one-block spring pool (AdventurAgent: a brook starting in the grass read as one
-                // that ended there)
-                // the bed's level from the profile: the ground dug or filled to it; cascades where it drops 2+
-                Shaper.Bed pb = best > 0 || !pieces.isEmpty() ? Shaper.bedAt(segs, x, z) : null;
-                if (pb != null) {
-                    int yb = Shaper.shape(level, x, z, top, pb);
-                    if (yb == Integer.MIN_VALUE) {
-                        skipped++;
-                        continue;
-                    }
-                    changed++;
-                    top = yb;
-                    Shaper.Fall fall = yb == pb.y() ? Shaper.cascadeIn(network, x, z, pb) : null;
-                    if (fall != null) {   // (under a drop: a bed, on gravel under 2+, the falling water above it)
-                        java.util.List<Float> fp = new java.util.ArrayList<>(pieces);
-                        if (fp.isEmpty()) clip(widest(segs, x, z), x, z, fp);
-                        if (fall.top() - yb >= 2) level.setBlock(new BlockPos(x, yb, z), Blocks.GRAVEL.defaultBlockState(), 2 | 16);
-                        streamBed(level, x, yb, z, fp);
-                        Shaper.fall(level, x, yb, z, fall, fp);
-                        continue;
-                    }
-                }
-                if (spring && best <= 0 && !cold && contained(level, x, top, z) && Wetland.groundLike(level.getBlockState(new BlockPos(x, top, z)))) {
-                    level.setBlock(new BlockPos(x, top, z), water, 2 | 16);
-                    BlockPos above = new BlockPos(x, top + 1, z);
-                    if (!level.getBlockState(above).isAir() && clearable(level.getBlockState(above))) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);
-                    changed++;
+                // the bed's level from the profile, the ground dug or filled to it; only where the stream's line passes
+                // (a column the groove only grazed kept its own height: water on top of the bank, Baughn's staircase)
+                Shaper.Bed pb = Shaper.bedAt(segs, x, z);
+                if (pb == null) continue;
+                int yb = Shaper.shape(level, x, z, top, pb);
+                if (yb == Integer.MIN_VALUE) {
+                    skipped++;
                     continue;
-                }
-                if (best <= 0 && !pieces.isEmpty()) {
-                    streamBed(level, x, top, z, pieces);
-                    changed++;
-                    continue;
-                }
-                if (best <= 0) continue;
-                if (!contained(level, x, top, z)) {   // (on a slope: a bed, not a source that would pour down it)
-                    clip(widest(segs, x, z), x, z, pieces);
-                    if (!pieces.isEmpty()) {
-                        streamBed(level, x, top, z, pieces);
-                        changed++;
-                    }
-                    continue;
-                }
-                BlockPos bed = new BlockPos(x, top, z);
-                BlockState there = level.getBlockState(bed);
-                if (there.getFluidState().isSource()) continue;   // (already water)
-                level.setBlock(bed, water, 2 | 16);
-                BlockPos above = bed.above();
-                if (!level.getBlockState(above).isAir() && clearable(level.getBlockState(above))) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);
-                if (best >= 5) {   // (a river: two deep)
-                    BlockPos under = bed.below();
-                    if (!level.getBlockState(under).isAir()) level.setBlock(under, water, 2 | 16);
                 }
                 changed++;
+                Shaper.Fall fall = yb == pb.y() ? Shaper.cascadeIn(network, x, z, pb) : null;
+                if (fall != null && fall.top() - yb >= 2) level.setBlock(new BlockPos(x, yb, z), Blocks.GRAVEL.defaultBlockState(), 2 | 16);
+                streamBed(level, x, yb, z, pieces);
+                if (fall != null) Shaper.fall(level, x, yb, z, fall, pieces);   // (under a drop: the falling water over the bed)
             }
         if (changed > 0) c.markUnsaved();
         if (skipped > 0) LOG.debug("Watershed: chunk {}: {} stream columns left alone (the ground changed since the compute)", c.getPos(), skipped);
