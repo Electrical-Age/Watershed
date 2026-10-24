@@ -640,6 +640,7 @@ public final class Watershed {
                 // (a column the groove only grazed kept its own height: water on top of the bank, Baughn's staircase)
                 Shaper.Bed pb = Shaper.bedAt(segs, x, z);
                 if (pb == null) continue;
+                top = Shaper.untree(level, network, x, z, top);   // (a tree on the stream's line: leaned aside or taken out)
                 int yb = Shaper.shape(level, x, z, top, pb);
                 if (yb == Integer.MIN_VALUE) {
                     skipped++;

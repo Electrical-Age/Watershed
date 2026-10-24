@@ -347,35 +347,49 @@ public final class Lakes {
             || s.getFluidState().isEmpty() && Watershed.clearable(s) && !s.hasBlockEntity();
     }
 
+    /** A tree's trunk or the like: logs, bamboo, huge mushrooms' stems and caps. */
+    static boolean woody(BlockState s) {
+        return s.is(net.minecraft.tags.BlockTags.LOGS) || s.is(Blocks.BAMBOO) || s.is(Blocks.MUSHROOM_STEM)
+            || s.is(Blocks.RED_MUSHROOM_BLOCK) || s.is(Blocks.BROWN_MUSHROOM_BLOCK);
+    }
+
     /**
      * A tree standing in a lake (Baughn 2026-10-24: trees in a lake), taken out when the lake is painted: the logs and
-     * wild leaves joined to the log at p (26-neighbours), at most 4000 blocks, in loaded chunks.
+     * wild leaves (and bamboo, huge mushrooms: woody) joined to the log at p (26-neighbours), at most 4000 blocks, in loaded chunks.
      */
     static int clearTree(ServerLevel level, BlockPos start) {
         java.util.ArrayDeque<BlockPos> q = new java.util.ArrayDeque<>();
-        Set<BlockPos> seen = new HashSet<>();
+        // per block: steps since the last woody block (leaves farther than LEAF_REACH are the next tree's canopy: a
+        // dark forest's canopy is one connected sheet)
+        java.util.Map<BlockPos, Integer> seen = new java.util.HashMap<>();
         q.add(start.immutable());
-        seen.add(start.immutable());
+        seen.put(start.immutable(), 0);
         int n = 0;
         while (!q.isEmpty() && n < 4000) {
             BlockPos p = q.poll();
             BlockState s = level.getBlockState(p);
-            boolean log = s.is(net.minecraft.tags.BlockTags.LOGS);
+            boolean log = woody(s);
             if (!log && !wildLeaves(s)) continue;
+            int dist = log ? 0 : seen.get(p);
             level.setBlock(p, Blocks.AIR.defaultBlockState(), 2 | 16);
             n++;
             for (int dx = -1; dx <= 1; dx++)
                 for (int dy = -1; dy <= 1; dy++)
                     for (int dz = -1; dz <= 1; dz++) {
                         BlockPos o = p.offset(dx, dy, dz);
-                        if (!level.hasChunkAt(o) || !seen.add(o)) continue;
+                        if (!level.hasChunkAt(o) || seen.containsKey(o)) continue;
                         BlockState os = level.getBlockState(o);
-                        // from leaves only to more leaves (not into the next tree's trunk)
-                        if (os.is(net.minecraft.tags.BlockTags.LOGS) && log || wildLeaves(os)) q.add(o);
+                        // from leaves only to more leaves (not into the next tree's trunk), and not too far
+                        if (woody(os) && log || wildLeaves(os) && dist < LEAF_REACH) {
+                            seen.put(o, dist + 1);
+                            q.add(o);
+                        }
                     }
         }
         return n;
     }
+
+    static final int LEAF_REACH = 5;
 
     /** Each lake column in the chunk to its lake's top: water above it out (and water plants and ice), air below it
      *  down to the bed filled; nothing else touched. Excluded columns and structures are left alone. */
@@ -405,7 +419,7 @@ public final class Lakes {
                 if (paint)
                     for (int y = ceil; y > bed; y--) {
                         BlockState s = level.getBlockState(p.set(x, y, z));
-                        if (s.is(net.minecraft.tags.BlockTags.LOGS)) changed += clearTree(level, p);
+                        if (woody(s)) changed += clearTree(level, p);
                         else if (wildLeaves(s)) {
                             level.setBlock(p, air, 2 | 16);
                             changed++;

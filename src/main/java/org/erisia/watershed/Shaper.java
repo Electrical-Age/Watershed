@@ -188,6 +188,59 @@ final class Shaper {
         } else level.setBlock(p, fillFor(under), 2 | 16);
     }
 
+    /**
+     * A tree standing on a stream's column (free research 2026-10-24: 3-7 % of stream columns were left alone because a
+     * trunk, bamboo or a huge mushroom counted as their ground, so the stream broke there and a fall below met a wall).
+     * A lone trunk with a free, dry neighbour at the same ground leans aside: its bottom two logs move one block over,
+     * so the trunk runs diagonally over the stream (Baughn's idea); other trees are taken out (Lakes.clearTree, wild
+     * leaves only, so player builds stay). Returns the column's top after it.
+     */
+    static int untree(ServerLevel level, Network net, int x, int z, int top) {
+        BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos(x, top, z);
+        if (!Lakes.woody(level.getBlockState(p))) return top;
+        int g = top;
+        while (g > level.getMinY() && Lakes.woody(level.getBlockState(p.set(x, g, z)))) g--;
+        BlockState ground = level.getBlockState(p.set(x, g, z));
+        // a trunk standing here leans aside if it can; else (a trunk, or a branch or cap over the column from a tree
+        // rooted elsewhere: cherries, dark oaks, huge mushrooms) the whole tree goes
+        if (!ground.isAir() && ground.getFluidState().isEmpty() && lean(level, net, x, g, z, top)) return g;
+        Lakes.clearTree(level, new BlockPos(x, top, z));
+        int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
+        return Lakes.woody(level.getBlockState(p.set(x, h, z))) ? top : Watershed.ground(level, x, z, h);
+    }
+
+    /** The lean: a one-block log trunk at least 4 logs tall from g + 1, a side column off the stream with the same ground
+     *  and room; its logs at g + 1 and g + 2 move there. */
+    static boolean lean(ServerLevel level, Network net, int x, int g, int z, int top) {
+        BlockPos base = new BlockPos(x, g + 1, z);
+        BlockState log = level.getBlockState(base);
+        if (!log.is(BlockTags.LOGS) || top - g < 4) return false;
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++)
+                if ((dx != 0 || dz != 0) && level.getBlockState(base.offset(dx, 0, dz)).is(BlockTags.LOGS)) return false;
+        int k = (int) (hash(x, z, 61) * 4);
+        for (int i = 0; i < 4; i++) {
+            Direction d = Direction.from2DDataValue((k + i) & 3);
+            int nx = x + d.getStepX(), nz = z + d.getStepZ();
+            if (bedAt(net, nx, nz) != null) continue;
+            BlockPos n = new BlockPos(nx, g, nz);
+            if (!level.hasChunkAt(n)) continue;
+            BlockState ng = level.getBlockState(n);
+            if (ng.isAir() || !ng.isSolid() || !ng.getFluidState().isEmpty()) continue;
+            BlockState a1 = level.getBlockState(n.above()), a2 = level.getBlockState(n.above(2));
+            if (!(a1.isAir() || Watershed.clearable(a1)) || !(a2.isAir() || Watershed.clearable(a2))) continue;
+            if (!a1.getFluidState().isEmpty() || !a2.getFluidState().isEmpty()) continue;
+            if (ng.is(Blocks.GRASS_BLOCK) || ng.is(Blocks.PODZOL) || ng.is(Blocks.MYCELIUM)) level.setBlock(n, Blocks.DIRT.defaultBlockState(), 2 | 16);
+            if (level.getBlockState(n.above(3)).getBlock() instanceof DoublePlantBlock) level.setBlock(n.above(3), Blocks.AIR.defaultBlockState(), 2 | 16);
+            level.setBlock(n.above(), level.getBlockState(base), 2 | 16);
+            level.setBlock(n.above(2), level.getBlockState(base.above()), 2 | 16);
+            level.setBlock(base, Blocks.AIR.defaultBlockState(), 2 | 16);
+            level.setBlock(base.above(), Blocks.AIR.defaultBlockState(), 2 | 16);
+            return true;
+        }
+        return false;
+    }
+
     /** A hash of a column, 0..1 (deterministic: chunks agree whatever order they are painted in). */
     static float hash(int x, int z, int salt) {
         return Wetland.hash(x, z, salt);
