@@ -56,6 +56,10 @@ public final class Lakes {
     static final Set<Long> syncQueued = new HashSet<>();
     /** Lakes asked about, and until when (server tick) they're kept current. */
     static final java.util.Map<Integer, Long> watched = new java.util.HashMap<>();
+    /** Chunk sweeps per tick, and how often (ticks) the near lakes' chunks are swept regardless. */
+    static final int SWEEPS_PER_TICK = 4, RESWEEP = 200;
+    /** Sweep cost, for /watershed lake. */
+    static long sweeps, sweepNanos;
 
     static boolean active() {
         return hy != null;
@@ -184,11 +188,16 @@ public final class Lakes {
         if (hy == null) return;
         ServerLevel level = server.overworld();
         // a few chunks' columns synced per tick
-        for (int i = 0; i < 2 && !syncQueue.isEmpty(); i++) {
+        for (int i = 0; i < SWEEPS_PER_TICK && !syncQueue.isEmpty(); i++) {
             long k = syncQueue.poll();
             syncQueued.remove(k);
             LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
-            if (c != null) syncChunk(level, c);
+            if (c != null) {
+                long t0 = System.nanoTime();
+                syncChunk(level, c, false);
+                sweepNanos += System.nanoTime() - t0;
+                sweeps++;
+            }
         }
         if (server.getTickCount() % 20 != 0 || busy) return;
         Set<Integer> want = new HashSet<>();
@@ -204,6 +213,13 @@ public final class Lakes {
         watched.values().removeIf(until -> until < nowT);
         want.addAll(watched.keySet());
         if (want.isEmpty()) return;
+        // every 10 s the near lakes' loaded chunks are swept again, changed or not (as EA's oil reservoirs: Baughn saw
+        // spots missed): water let out or blocks taken away since are put right
+        if (server.getTickCount() % RESWEEP == 0)
+            for (int l : want)
+                for (long k : chunks[l])
+                    if (level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)) != null && Watershed.painted.contains(k)
+                        && syncQueued.add(k)) syncQueue.add(k);
         long e = epochNow(level);
         // stopped lakes (Stasis): their outlet's land, read here on the main thread
         Set<Integer> stopped = new HashSet<>();
@@ -318,9 +334,61 @@ public final class Lakes {
         return s.is(Blocks.SEAGRASS) || s.is(Blocks.TALL_SEAGRASS) || s.is(Blocks.KELP) || s.is(Blocks.KELP_PLANT);
     }
 
+    /** Leaves that grew (not placed by a player): a lake takes them like plants. */
+    static boolean wildLeaves(BlockState s) {
+        return s.is(net.minecraft.tags.BlockTags.LEAVES) && s.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT)
+            && !s.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT);
+    }
+
+    /** What a lake cell may hold and still be the lake's: water, ice, plants, wild leaves, air. Anything else (lava and
+     *  waterlogged blocks too) is a dam. */
+    static boolean lakeContent(BlockState s) {
+        return s.isAir() || s.is(Blocks.WATER) || waterPlant(s) || s.is(Blocks.ICE) || wildLeaves(s)
+            || s.getFluidState().isEmpty() && Watershed.clearable(s) && !s.hasBlockEntity();
+    }
+
+    /**
+     * A tree standing in a lake (Baughn 2026-10-24: trees in a lake), taken out when the lake is painted: the logs and
+     * wild leaves joined to the log at p (26-neighbours), at most 4000 blocks, in loaded chunks.
+     */
+    static int clearTree(ServerLevel level, BlockPos start) {
+        java.util.ArrayDeque<BlockPos> q = new java.util.ArrayDeque<>();
+        Set<BlockPos> seen = new HashSet<>();
+        q.add(start.immutable());
+        seen.add(start.immutable());
+        int n = 0;
+        while (!q.isEmpty() && n < 4000) {
+            BlockPos p = q.poll();
+            BlockState s = level.getBlockState(p);
+            boolean log = s.is(net.minecraft.tags.BlockTags.LOGS);
+            if (!log && !wildLeaves(s)) continue;
+            level.setBlock(p, Blocks.AIR.defaultBlockState(), 2 | 16);
+            n++;
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dz = -1; dz <= 1; dz++) {
+                        BlockPos o = p.offset(dx, dy, dz);
+                        if (!level.hasChunkAt(o) || !seen.add(o)) continue;
+                        BlockState os = level.getBlockState(o);
+                        // from leaves only to more leaves (not into the next tree's trunk)
+                        if (os.is(net.minecraft.tags.BlockTags.LOGS) && log || wildLeaves(os)) q.add(o);
+                    }
+        }
+        return n;
+    }
+
     /** Each lake column in the chunk to its lake's top: water above it out (and water plants and ice), air below it
      *  down to the bed filled; nothing else touched. Excluded columns and structures are left alone. */
     static void syncChunk(ServerLevel level, LevelChunk c) {
+        syncChunk(level, c, true);
+    }
+
+    /**
+     * As EA's oil reservoirs (Baughn: spots missed): every cell of a lake column, from its ceiling down to its floor (the
+     * first block that isn't lake content: ground, or a player's dam), set to what it should be, water up to the top and
+     * air above, whatever it held. paint: the lake is new here, so trees standing in it go first.
+     */
+    static void syncChunk(ServerLevel level, LevelChunk c, boolean paint) {
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = Watershed.structureBoxes(level, c);
         BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
@@ -334,20 +402,31 @@ public final class Lakes {
                 int t = waterTop(l), ceil = (int) Math.floor(lk.spill()) + 1, bed = (int) Math.floor(lk.bed()) - 2;
                 if (Watershed.inStructure(boxes, x, t, z)) continue;
                 if (frozen(level, l)) t = bed - 1;   // (a lake in an ice or snow biome: none, its water taken out, Baughn)
+                if (paint)
+                    for (int y = ceil; y > bed; y--) {
+                        BlockState s = level.getBlockState(p.set(x, y, z));
+                        if (s.is(net.minecraft.tags.BlockTags.LOGS)) changed += clearTree(level, p);
+                        else if (wildLeaves(s)) {
+                            level.setBlock(p, air, 2 | 16);
+                            changed++;
+                        }
+                    }
                 for (int y = Math.max(t + 1, bed); y <= ceil; y++) {
                     BlockState s = level.getBlockState(p.set(x, y, z));
-                    if (s.is(Blocks.WATER) && s.getFluidState().isSource() || waterPlant(s) || s.is(Blocks.ICE) && y == t + 1) {
+                    // (flowing water too: a lowered lake left trickles behind)
+                    if (s.is(Blocks.WATER) || waterPlant(s) || s.is(Blocks.ICE) && y == t + 1) {
                         level.setBlock(p, air, 2 | 16);
                         changed++;
                     }
                 }
                 for (int y = t; y > bed; y--) {
                     BlockState s = level.getBlockState(p.set(x, y, z));
-                    // air, and land plants and the like (flooded: they go silently, Argon), but never anything built
-                    if (s.isAir() || s.getFluidState().isEmpty() && Watershed.clearable(s) && !s.hasBlockEntity()) {
-                        level.setBlock(p, water, 2 | 16);
-                        changed++;
-                    } else if (!(s.is(Blocks.WATER) || waterPlant(s) || s.is(Blocks.ICE))) break;
+                    // air, flowing water, land plants and wild leaves (flooded: they go silently, Argon); a dam (anything
+                    // built) ends the column, as EA's reservoirs
+                    if (s.is(Blocks.WATER) && s.getFluidState().isSource() || waterPlant(s) || s.is(Blocks.ICE)) continue;
+                    if (!lakeContent(s)) break;
+                    level.setBlock(p, water, 2 | 16);
+                    changed++;
                 }
             }
         if (changed > 0) c.markUnsaved();
@@ -381,10 +460,11 @@ public final class Lakes {
         Hydro.Lake lk = hy.lakes[l];
         double s = stage[l];
         double v = lk.volume(s), vs = lk.spillVolume();
+        String cost = sweeps == 0 ? "" : String.format(" Sweeps: %d, %.0f us each.", sweeps, sweepNanos / 1000.0 / sweeps);
         return String.format("Lake %d: stage %.2f (top %d, applied %d), bed %.1f, spill %.1f, equilibrium %.2f; storage %.0f of %.0f m³ (%.0f%%); "
                 + "area %.0f m²; mean inflow %.4f m³/s (local %.4f), evaporation %.5f m³/s now; drains to %s; epoch %s (now %d)",
             l, s, topOf(s, lk.spill()), waterTop(l), lk.bed(), lk.spill(), hy.eqStage[l], v, vs, 100 * v / Math.max(1, vs), lk.areaAt(s),
             hy.meanIn[l], lk.qLocal(), lk.evaporation(s), lk.down() < 0 ? "the sea" : "lake " + lk.down(),
-            sim.epoch[l] == Long.MIN_VALUE ? "never run" : String.valueOf(sim.epoch[l]), epochNow(level));
+            sim.epoch[l] == Long.MIN_VALUE ? "never run" : String.valueOf(sim.epoch[l]), epochNow(level)) + cost;
     }
 }
