@@ -655,12 +655,14 @@ public final class Watershed {
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
                 if (network.excluded(x + 0.5, z + 0.5)) continue;
+                // (the heightmap stops under a stream bed, which has no collision: a tall plant's top can stand 5 above)
                 int top = c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15);
-                for (int y = top - 3; y <= top + 4; y++) {
+                for (int y = top - 3, end = top + 4; y <= end; y++) {
                     BlockState s = level.getBlockState(p.set(x, y, z));
                     if (s.isAir() || !s.getFluidState().isEmpty() || !clearable(s) || s.canSurvive(level, p)) continue;
                     level.setBlock(p, Blocks.AIR.defaultBlockState(), 2 | 16);
                     n++;
+                    end = Math.max(end, y + 2);   // (what stood on it)
                 }
             }
         if (n > 0) c.markUnsaved();
