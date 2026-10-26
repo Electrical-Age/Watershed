@@ -478,6 +478,16 @@ public final class Lakes {
                             changed++;
                         }
                     }
+                // a lake cell whose ground stands at the water's top block (the shallow rim, under an eighth or so of water):
+                // that block goes, so the lake's water reaches it (Baughn: a strip of grass between a river and its lake)
+                if (paint && !drown) {
+                    int lv = (int) Math.floor(Watershed.network.lakeLevel(x, z)), gy = ceil;
+                    while (gy > bed && lakeContent(level.getBlockState(p.set(x, gy, z)))) gy--;
+                    if (gy > bed && gy >= lv && Watershed.natural(level, x, gy, z) && level.getBlockState(p.set(x, gy - 1, z)).isSolid()) {
+                        level.setBlock(p.set(x, gy, z), air, 2 | 16);
+                        changed++;
+                    }
+                }
                 if (RESERVOIRS) {
                     // the water is the reservoir's; a drowned structure loses its doors, lights and bamboo now, and EA's
                     // sweep waterlogs what can be
