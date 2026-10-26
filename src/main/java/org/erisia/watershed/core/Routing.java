@@ -86,13 +86,24 @@ public final class Routing {
             }
             recv[c] = bj;
         }
-        int[] byHeight = sortByHeightDesc(filled, n);
         double area = cell * cell, yearS = 365.25 * 1200;
         q = new float[n];
         for (int c = 0; c < n; c++) q[c] = Float.isNaN(z[c]) ? 0 : (float) (rainScale * Math.max(0, runoff[c]) * area / yearS);
-        for (int t = 0; t < n; t++) {
-            int c = byHeight[t];
-            if (recv[c] >= 0) q[recv[c]] += q[c];
+        // accumulate downstream in receiver order: a cell passes its flow on only once all its donors have (Kahn). A sort
+        // by filled height (key: filled + 10000 as a float, ~1e-3 resolution) put a flat's cells, filled 1e-4 apart, in
+        // index order, so cells summed before their donors: a stream across a filled flat thinned and stopped mid-plain
+        // (Baughn at 6542 6310)
+        int[] donors = new int[n];
+        for (int c = 0; c < n; c++) if (recv[c] >= 0) donors[recv[c]]++;
+        int[] queue = new int[n];
+        int qh = 0, qt = 0;
+        for (int c = 0; c < n; c++) if (donors[c] == 0) queue[qt++] = c;
+        while (qh < qt) {
+            int c = queue[qh++];
+            int d = recv[c];
+            if (d < 0) continue;
+            q[d] += q[c];
+            if (--donors[d] == 0) queue[qt++] = d;
         }
     }
 
@@ -100,15 +111,6 @@ public final class Routing {
         return ((long) Float.floatToIntBits(h + 10000f) << 32) | (i & 0xFFFFFFFFL);
     }
 
-    /** Cells by filled height, highest first (a key sort). */
-    static int[] sortByHeightDesc(float[] f, int n) {
-        long[] k = new long[n];
-        for (int i = 0; i < n; i++) k[i] = ((long) Float.floatToIntBits(f[i] + 10000f) << 32) | i;
-        Arrays.parallelSort(k);
-        int[] out = new int[n];
-        for (int i = 0; i < n; i++) out[i] = (int) (k[n - 1 - i] & 0xFFFFFFFFL);
-        return out;
-    }
 
     static final class LongHeap {
         long[] a;

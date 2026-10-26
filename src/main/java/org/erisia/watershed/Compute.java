@@ -365,7 +365,8 @@ final class Compute implements Runnable {
                     for (int k = 0; k + 1 < pins.length; k++) ps.add(Tracer.trace(ch, w, pins, k, n, half, H, spring));
                     per[c] = ps;
                 } catch (Throwable t) {
-                    Watershed.LOG.debug("Watershed: a chain failed to trace", t);
+                    int hd = ch[0];
+                    Watershed.LOG.warn("Watershed: chain {} ({} cells, head cell {},{}) failed to trace: {}", c, ch.length, hd % n, hd / n, t.toString());
                 }
                 done.incrementAndGet();
             });

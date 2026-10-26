@@ -1,6 +1,7 @@
 package org.erisia.watershed;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
@@ -418,6 +419,22 @@ public final class Lakes {
                             q.add(o);
                         }
                     }
+        }
+        // what hung on the tree and can't stay without it (Baughn: glow lichen floating in mid-air): lichen, vines,
+        // cocoa..., and what hung on those
+        java.util.ArrayDeque<BlockPos> loose = new java.util.ArrayDeque<>();
+        for (BlockPos p : seen.keySet())
+            if (level.getBlockState(p).isAir())
+                for (Direction d : Direction.values()) loose.add(p.relative(d));
+        int k = 0;
+        while (!loose.isEmpty() && k < 4000) {
+            BlockPos o = loose.poll();
+            if (!level.hasChunkAt(o)) continue;
+            BlockState os = level.getBlockState(o);
+            if (os.isAir() || !os.getFluidState().isEmpty() || os.canSurvive(level, o)) continue;
+            level.setBlock(o, Blocks.AIR.defaultBlockState(), 2 | 16);
+            k++;
+            for (Direction d : Direction.values()) loose.add(o.relative(d));
         }
         return n;
     }
