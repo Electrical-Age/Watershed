@@ -394,6 +394,28 @@ public final class Watershed {
         return 1;
     }
 
+    /**
+     * Is the column at the ground natural, as far as painting reaches (4 down to 4 up): air, fluids, plants, ground and
+     * rock, trees, snow and ice; nothing built (planks, wool, cobblestone, bricks, fences, glass...)?
+     */
+    static boolean natural(ServerLevel level, int x, int top, int z) {
+        BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+        for (int y = top - 4; y <= top + 4; y++) {
+            BlockState s = level.getBlockState(p.set(x, y, z));
+            if (s.isAir() || !s.getFluidState().isEmpty() || clearable(s) || s.hasBlockEntity() && s.getBlock() instanceof StreamBedBlock) continue;
+            if (s.is(net.minecraft.tags.BlockTags.DIRT) || s.is(net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD) || s.is(net.minecraft.tags.BlockTags.SAND)
+                || s.is(net.minecraft.tags.BlockTags.LOGS) || s.is(net.minecraft.tags.BlockTags.LEAVES) || s.is(net.minecraft.tags.BlockTags.SNOW)
+                || s.is(net.minecraft.tags.BlockTags.ICE) || s.is(net.minecraft.tags.BlockTags.TERRACOTTA) || s.is(net.minecraft.tags.BlockTags.STONE_ORE_REPLACEABLES)
+                || s.is(net.minecraft.tags.BlockTags.DEEPSLATE_ORE_REPLACEABLES) || s.is(net.neoforged.neoforge.common.Tags.Blocks.ORES)
+                || s.is(Blocks.GRAVEL) || s.is(Blocks.CLAY) || s.is(Blocks.MOSS_BLOCK) || s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.SANDSTONE)
+                || s.is(Blocks.RED_SANDSTONE) || s.is(Blocks.CALCITE) || s.is(Blocks.DRIPSTONE_BLOCK) || s.is(Blocks.POWDER_SNOW)
+                || s.is(Registry.STREAM_BED.get()) || s.getBlock() instanceof StreamBedBlock)
+                continue;
+            return false;
+        }
+        return true;
+    }
+
     static boolean clearable(BlockState s) {
         return s.isAir() || s.canBeReplaced() || s.is(net.minecraft.tags.BlockTags.FLOWERS) || s.is(net.minecraft.tags.BlockTags.REPLACEABLE);
     }
@@ -637,9 +659,13 @@ public final class Watershed {
             for (int z = z0; z < z0 + 16; z++) {
                 if (network.excluded(x + 0.5, z + 0.5)) continue;
                 int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
-                // not into structures (AdventurAgent: a marsh flooded a desert village's plaza): no water where any
-                // structure has a piece at the ground or just above it
-                if (inStructure(boxes, x, top, z)) continue;
+                // into a structure's piece (the routing bends round them where it can) only through natural ground (Baughn:
+                // "only where the painting is through natural materials"); elsewhere the stream goes underground there
+                // (AdventurAgent: a marsh flooded a desert village's plaza)
+                if (inStructure(boxes, x, top, z) && !natural(level, x, top, z)) {
+                    if (skips.size() < 100000) skips.put(BlockPos.asLong(x, 0, z), "underground: a structure's built blocks");
+                    continue;
+                }
                 // ice and snow: no lakes, marsh or springs here; streams were left out of frozen ground by the
                 // network (per basin: per column they came and went on snowy mountains, Baughn)
                 boolean cold = frozen(level, x, top + 1, z);
