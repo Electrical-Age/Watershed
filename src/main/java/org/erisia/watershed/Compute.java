@@ -290,7 +290,11 @@ final class Compute implements Runnable {
                 LevelChunk c = level.getChunkSource().getChunkNow(cx, cz);
                 if (c == null) continue;
                 for (var st : c.getAllStarts().values())
-                    if (st.isValid()) for (var bb : Watershed.keepDry(st)) dry.add(new int[]{bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ()});
+                    if (st.isValid()) {
+                        for (var bb : Watershed.keepDry(st)) dry.add(new int[]{bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ()});
+                        var all = st.getBoundingBox().inflatedBy(3);
+                        if (st.getPieces().size() >= 8) dry.add(new int[]{all.minX(), all.minY(), all.minZ(), all.maxX(), all.maxY(), all.maxZ()});
+                    }
                 int[] a = new int[256], b = new int[256];
                 for (int z = 0; z < 16; z++)
                     for (int x = 0; x < 16; x++) {
@@ -303,7 +307,7 @@ final class Compute implements Runnable {
     }
 
     /**
-     * Structures' keep-dry boxes (Watershed.keepDry: pieces grown by 4, the whole of a big one by 3), from loaded chunks
+     * Structures' boxes for the routing (Watershed.keepDry's pieces grown by 4, and the whole of a big one by 3), from loaded chunks
      * and the saved starts. The painter puts no water there, so a stream crossing one vanished at its edge and came back
      * past it (Baughn at an illager camp, 6545 6350): the routing treats them as high ground instead (raiseDry).
      */

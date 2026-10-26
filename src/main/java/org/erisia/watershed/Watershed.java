@@ -484,8 +484,9 @@ public final class Watershed {
      */
     static List<net.minecraft.world.level.levelgen.structure.BoundingBox> keepDry(net.minecraft.world.level.levelgen.structure.StructureStart st) {
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> out = new java.util.ArrayList<>();
+        // (only the pieces: a big structure's whole box kept a river that had no way round it dry across a whole illager
+        // camp; Baughn: "the Pillagers had it coming". The routing bends round the whole box where it can: Compute.dry)
         for (var pc : st.getPieces()) out.add(pc.getBoundingBox().inflatedBy(4));
-        if (st.getPieces().size() >= 8) out.add(st.getBoundingBox().inflatedBy(3));
         return out;
     }
 
@@ -625,7 +626,7 @@ public final class Watershed {
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         BlockState water = Blocks.WATER.defaultBlockState();
         List<Network.Segment> segs = network.segmentsIn(c.getPos().x(), c.getPos().z());
-        // structures' whole bounding boxes (AdventurAgent: a modded town's plaza lay between its pieces and got wet)
+        // structures' pieces (AdventurAgent: a modded town's plaza between its pieces got wet; now only where a river has no way round)
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
         for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
         int changed = 0, skipped = 0;
