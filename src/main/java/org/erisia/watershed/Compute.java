@@ -127,6 +127,8 @@ final class Compute implements Runnable {
             BlockHeights bh = new BlockHeights(tmp, N);
             Cells cells = new Cells(half);
             scan(cells, bh);
+            int raised = raiseDry(cells);
+            Watershed.LOG.info("Watershed compute: {} structure boxes; {} cells raised {} for the routing to bend round", dry.size(), raised, DRY_RAISE);
             if (Files.exists(dir.resolve("dump"))) {   // (tests: the cells, to compare with tools/hydro/extract.py's)
                 Path d = dir.resolve("dump");
                 Offline.Npy.writeShorts(d.resolve("ground.npy"), cells.n, cells.ground);
@@ -218,7 +220,8 @@ final class Compute implements Runnable {
                             add(cells, bh, biomes, cx, cz, col);
                             continue;
                         }
-                        CollectFields v = new CollectFields(new FieldSelector(CompoundTag.TYPE, "Heightmaps"), new FieldSelector(StringTag.TYPE, "Status"));
+                        CollectFields v = new CollectFields(new FieldSelector(CompoundTag.TYPE, "Heightmaps"), new FieldSelector(StringTag.TYPE, "Status"),
+                            new FieldSelector(CompoundTag.TYPE, "structures"));
                         CompletableFuture<Void> f = source.chunkScanner().scanChunk(new ChunkPos(cx, cz), v);
                         inflight.add(new Object[]{cx, cz, v, f});
                         if (inflight.size() >= 64) estimated += finish(inflight.poll(), cells, bh, biomes, bits);
@@ -233,6 +236,7 @@ final class Compute implements Runnable {
         CollectFields v = (CollectFields) e[2];
         ((CompletableFuture<?>) e[3]).join();
         Columns col = null;
+        if (v.getResult() instanceof CompoundTag ts) startsFromNbt(ts.getCompoundOrEmpty("structures").getCompoundOrEmpty("starts"));
         if (v.getResult() instanceof CompoundTag t && t.getStringOr("Status", "").endsWith("full")) {
             CompoundTag hm = t.getCompoundOrEmpty("Heightmaps");
             long[] a = hm.getLongArray("MOTION_BLOCKING_NO_LEAVES").orElse(null), b = hm.getLongArray("OCEAN_FLOOR").orElse(null);
@@ -285,6 +289,8 @@ final class Compute implements Runnable {
                 int cx = rx * 32 + lx, cz = rz * 32 + lz;
                 LevelChunk c = level.getChunkSource().getChunkNow(cx, cz);
                 if (c == null) continue;
+                for (var st : c.getAllStarts().values())
+                    if (st.isValid()) for (var bb : Watershed.keepDry(st)) dry.add(new int[]{bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ()});
                 int[] a = new int[256], b = new int[256];
                 for (int z = 0; z < 16; z++)
                     for (int x = 0; x < 16; x++) {
@@ -294,6 +300,64 @@ final class Compute implements Runnable {
                 out.put(NetCells.key(cx, cz), new Columns(a, b));
             }
         return out;
+    }
+
+    /**
+     * Structures' keep-dry boxes (Watershed.keepDry: pieces grown by 4, the whole of a big one by 3), from loaded chunks
+     * and the saved starts. The painter puts no water there, so a stream crossing one vanished at its edge and came back
+     * past it (Baughn at an illager camp, 6545 6350): the routing treats them as high ground instead (raiseDry).
+     */
+    final List<int[]> dry = java.util.Collections.synchronizedList(new ArrayList<>());
+
+    /** A saved chunk's structure starts (structures.starts: id, Children with BB [minX minY minZ maxX maxY maxZ]). */
+    void startsFromNbt(CompoundTag starts) {
+        for (String k : starts.keySet()) {
+            CompoundTag st = starts.getCompoundOrEmpty(k);
+            if (st.getStringOr("id", "INVALID").equals("INVALID")) continue;
+            ListTag ch = st.getListOrEmpty("Children");
+            int[] all = null;
+            for (int i = 0; i < ch.size(); i++) {
+                int[] bb = ch.getCompoundOrEmpty(i).getIntArray("BB").orElse(null);
+                if (bb == null || bb.length != 6) continue;
+                dry.add(new int[]{bb[0] - 4, bb[1] - 4, bb[2] - 4, bb[3] + 4, bb[4] + 4, bb[5] + 4});
+                if (all == null) all = bb.clone();
+                else for (int a = 0; a < 3; a++) {
+                    all[a] = Math.min(all[a], bb[a]);
+                    all[a + 3] = Math.max(all[a + 3], bb[a + 3]);
+                }
+            }
+            if (all != null && ch.size() >= 8) dry.add(new int[]{all[0] - 3, all[1] - 3, all[2] - 3, all[3] + 3, all[4] + 3, all[5] + 3});
+        }
+    }
+
+    /** How much higher a structure's cells stand for the routing (blocks): streams bend round them where they can. */
+    static final int DRY_RAISE = 4;
+
+    /** Cells under a keep-dry box at the ground's band (as Watershed.inStructure: maxY >= ground - 2, minY <= ground + 4)
+     *  raised by DRY_RAISE. Returns the cells raised. */
+    int raiseDry(Cells cells) {
+        int n = cells.n;
+        boolean[] hit = new boolean[n * n];
+        synchronized (dry) {
+            for (int[] b : dry) {
+                int x0 = Math.max(0, Math.floorDiv(b[0] + half, Cells.CELL)), x1 = Math.min(n - 1, Math.floorDiv(b[3] + half, Cells.CELL));
+                int z0 = Math.max(0, Math.floorDiv(b[2] + half, Cells.CELL)), z1 = Math.min(n - 1, Math.floorDiv(b[5] + half, Cells.CELL));
+                for (int z = z0; z <= z1; z++)
+                    for (int x = x0; x <= x1; x++) {
+                        int i = z * n + x;
+                        if (!cells.valid(i)) continue;
+                        int g = cells.ground[i];
+                        if (b[4] >= g - 2 && b[1] <= g + 4) hit[i] = true;
+                    }
+            }
+        }
+        int k = 0;
+        for (int i = 0; i < hit.length; i++)
+            if (hit[i]) {
+                cells.ground[i] += DRY_RAISE;
+                k++;
+            }
+        return k;
     }
 
     void add(Cells cells, BlockHeights bh, BiomeResolver biomes, int cx, int cz, Columns col) {
