@@ -644,6 +644,29 @@ public final class Watershed {
         return g.is(net.minecraft.tags.BlockTags.SNOW) || g.is(net.minecraft.tags.BlockTags.ICE) || a.is(Blocks.SNOW) || a.is(Blocks.POWDER_SNOW);
     }
 
+    /**
+     * Plants left hanging after the painting (Baughn: floating tall grass and peonies: a bed or a lake took the ground or
+     * the lower half of a tall plant, flags 2 | 16 send no updates): near each column's ground, a plant that can't stay
+     * goes (not inside the exclusion circles). Returns the blocks removed.
+     */
+    static int unfloat(ServerLevel level, LevelChunk c) {
+        int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ(), n = 0;
+        BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+        for (int x = x0; x < x0 + 16; x++)
+            for (int z = z0; z < z0 + 16; z++) {
+                if (network.excluded(x + 0.5, z + 0.5)) continue;
+                int top = c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15);
+                for (int y = top - 3; y <= top + 4; y++) {
+                    BlockState s = level.getBlockState(p.set(x, y, z));
+                    if (s.isAir() || !s.getFluidState().isEmpty() || !clearable(s) || s.canSurvive(level, p)) continue;
+                    level.setBlock(p, Blocks.AIR.defaultBlockState(), 2 | 16);
+                    n++;
+                }
+            }
+        if (n > 0) c.markUnsaved();
+        return n;
+    }
+
     /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
     static void paint(ServerLevel level, LevelChunk c) {
         painted.add(c.getPos().pack());
@@ -716,6 +739,7 @@ public final class Watershed {
         if (changed > 0) c.markUnsaved();
         if (skipped > 0) LOG.debug("Watershed: chunk {}: {} stream columns left alone (the ground changed since the compute)", c.getPos(), skipped);
         if (Lakes.active()) Lakes.syncChunk(level, c);
+        if (changed > 0 || Lakes.active()) unfloat(level, c);
         try {
             Files.createDirectories(dir);
             Files.writeString(dir.resolve("painted.txt"), c.getPos().pack() + "\n", java.nio.file.StandardOpenOption.CREATE,

@@ -486,6 +486,11 @@ public final class Lakes {
                     if (gy > bed && gy >= lv && Watershed.natural(level, x, gy, z) && level.getBlockState(p.set(x, gy - 1, z)).isSolid()) {
                         level.setBlock(p.set(x, gy, z), air, 2 | 16);
                         changed++;
+                        // and what grew on it (Baughn: floating tall grass and peonies; tall plants are two blocks)
+                        for (int y = gy + 1; y <= gy + 2; y++) {
+                            BlockState up = level.getBlockState(p.set(x, y, z));
+                            if (!up.isAir() && up.getFluidState().isEmpty() && Watershed.clearable(up)) level.setBlock(p, air, 2 | 16);
+                        }
                     }
                 }
                 if (RESERVOIRS) {
