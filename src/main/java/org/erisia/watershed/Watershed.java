@@ -486,7 +486,9 @@ public final class Watershed {
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> out = new java.util.ArrayList<>();
         // (only the pieces: a big structure's whole box kept a river that had no way round it dry across a whole illager
         // camp; Baughn: "the Pillagers had it coming". The routing bends round the whole box where it can: Compute.dry)
-        for (var pc : st.getPieces()) out.add(pc.getBoundingBox().inflatedBy(4));
+        for (var pc : st.getPieces())
+            if (!(pc instanceof mods.eln.oil.OilLakePiece))   // (EA's buried oil lakes: their box reaches valley floors)
+                out.add(pc.getBoundingBox().inflatedBy(4));
         return out;
     }
 

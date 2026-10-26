@@ -321,6 +321,8 @@ final class Compute implements Runnable {
             ListTag ch = st.getListOrEmpty("Children");
             int[] all = null;
             for (int i = 0; i < ch.size(); i++) {
+                // (EA's buried oil lakes don't count: their box reaches valley floors, Watershed.keepDry)
+                if (ch.getCompoundOrEmpty(i).getStringOr("id", "").equals("eln:oil_lake")) continue;
                 int[] bb = ch.getCompoundOrEmpty(i).getIntArray("BB").orElse(null);
                 if (bb == null || bb.length != 6) continue;
                 dry.add(new int[]{bb[0] - 4, bb[1] - 4, bb[2] - 4, bb[3] + 4, bb[4] + 4, bb[5] + 4});
