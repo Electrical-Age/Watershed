@@ -82,6 +82,13 @@ public final class Watershed {
                 return w == null ? Double.NaN : Math.hypot(w[0], w[1]);
             };
             net.neoforged.fml.InterModComms.sendTo("eln", "wind", () -> wind);
+            // and the rain and thunder there for its solar panels, weather sensor and the like (Baughn): {rain, thunder}
+            // 0..1, null where Watershed doesn't model the weather
+            java.util.function.BiFunction<Level, net.minecraft.core.BlockPos, double[]> weather = (lvl, pos) -> {
+                double r = org.erisia.watershed.api.WatershedApi.rain(lvl, pos);
+                return Double.isNaN(r) ? null : new double[]{r, org.erisia.watershed.api.WatershedApi.thunder(lvl, pos)};
+            };
+            net.neoforged.fml.InterModComms.sendTo("eln", "weather", () -> weather);
         });
     }
 
@@ -343,12 +350,13 @@ public final class Watershed {
                 BlockPos top = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, BlockPos.containing(pos));
                 StringBuilder sb = new StringBuilder(String.format("Rain level here %.2f (climate x%.2f); server: raining on the ground here %s, thunder %s; "
                         + "precipitation %s; snow/ice ticks under showers %d, dry %d, vanilla %d; "
-                        + "vanilla weather cycle %s; wind %.1f, %.1f m/s; %d cells within 1.5 km:",
+                        + "vanilla weather cycle %s; wind %.1f, %.1f m/s; for other mods (WatershedApi): rain %.2f, thunder %.2f; %d cells within 1.5 km:",
                     Weather.levelAt(level, pos.x, pos.z), Weather.cells.climate(pos.x, pos.z), level.isRainingAt(top),
                     Weather.thunderAt(level, top.getX() >> 4, top.getZ() >> 4), level.precipitationAt(top),
                     Weather.precipitationTicks[1], Weather.precipitationTicks[2], Weather.precipitationTicks[0],
                     level.getGameRules().get(net.minecraft.world.level.gamerules.GameRules.ADVANCE_WEATHER) ? "on" : "off",
-                    Weather.sample(Weather.windU, pos.x, pos.z), Weather.sample(Weather.windV, pos.x, pos.z), cs.size()));
+                    Weather.sample(Weather.windU, pos.x, pos.z), Weather.sample(Weather.windV, pos.x, pos.z),
+                    org.erisia.watershed.api.WatershedApi.rain(level, top), org.erisia.watershed.api.WatershedApi.thunder(level, top), cs.size()));
                 for (var cell : cs) {
                     double[] p = cell.pos(t), v = cell.velocity(t);
                     sb.append(String.format("%n %s r %.0f at %.0f %.0f (%.0f blocks), moving %.1f b/s, %.0f%% through its life, peak %.2f",

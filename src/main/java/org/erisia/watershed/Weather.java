@@ -44,7 +44,7 @@ public final class Weather {
     static final double SERVER_REACH = 320;
 
     /** Test cells (/watershed weather spawn): kept apart from the pure cells (Argon), dropped when they end. */
-    static final List<RainCells.Cell> forced = new ArrayList<>();
+    static final List<RainCells.Cell> forced = new java.util.concurrent.CopyOnWriteArrayList<>();   // (the API reads it off the server thread)
 
     private Weather() {
     }
@@ -212,6 +212,30 @@ public final class Weather {
         if (cells == null) return 0;
         long t = level.getGameTime();
         return cells.levelAt(near(t, x, z, 0), x, z, t);
+    }
+
+    /** The rain 0..1 at (x, z) now, as the client shows it: nothing under WET, the level capped at 1. NaN without rain
+     *  cells (WatershedApi). */
+    public static double rainAt(ServerLevel level, double x, double z) {
+        if (cells == null) return Double.NaN;
+        double lv = levelAt(level, x, z);
+        return lv < WET ? 0 : Math.min(1, lv);
+    }
+
+    /** The strongest thunder cell's share over (x, z) now, 0..1, as the client's (ClientWeather.thunderAt); NaN without
+     *  rain cells. */
+    public static double thunderAt(ServerLevel level, double x, double z) {
+        if (cells == null) return Double.NaN;
+        long t = level.getGameTime();
+        double best = 0;
+        for (RainCells.Cell c : near(t, x, z, 600)) {
+            if (!c.thunder()) continue;
+            double[] p = c.pos(t);
+            if (p == null) continue;
+            double d = Math.hypot(p[0] - x, p[1] - z), r = c.radius() * 1.5;
+            if (d < r) best = Math.max(best, c.envelope(t) * RainCells.falloff(d / r));
+        }
+        return best;
     }
 
     /** A test cell over (x, z): born now, 5 minutes, drifting with the wind. */
