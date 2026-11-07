@@ -56,6 +56,7 @@ public final class WindFx {
     static float storm, oStorm;
     static double steady;
     static WindSound sand;
+    static double sandWander = 1;
 
     static WindSound sound;
 
@@ -115,8 +116,11 @@ public final class WindFx {
             sand = new WindSound(Registry.SAND.get());
             mc.getSoundManager().play(sand);
         }
+        // (a slow random wander, +-25 %, so the 75 s loop's gusts never line up twice: Baughn 2026-11-07)
+        sandWander += (mc.level.getRandom().nextGaussian() * 0.02 - (sandWander - 1) * 0.004);
+        sandWander = Math.max(0.75, Math.min(1.25, sandWander));
         if (sand != null) {
-            sand.target = (float) sandVol;
+            sand.target = (float) (sandVol * sandWander);
             sand.pitchTarget = (float) (0.9 + 0.2 * Math.min(1, speed / 14));
         }
         oStorm = storm;
