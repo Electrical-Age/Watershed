@@ -13,7 +13,14 @@ import org.erisia.watershed.Watershed;
 public final class WatershedClient {
     public WatershedClient(IEventBus modBus) {
         ClientWeather.init();
-        modBus.addListener(net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent.class, e -> e.registerPipeline(CellRenderer.CLOUD_PIPELINE));
+        modBus.addListener(net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent.class, e -> {
+            e.registerPipeline(CellRenderer.CLOUD_PIPELINE);
+            // (and its Fabulous stages: an OIT pipeline set is three pipelines)
+            var oit = CellRenderer.OIT_CLOUD_PIPELINES;
+            e.registerPipeline(oit.depthBoundsPipeline());
+            e.registerPipeline(oit.transmittancePipeline());
+            e.registerPipeline(oit.accumulatePipeline());
+        });
         modBus.addListener(net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent.class, e -> {
             e.registerSpriteSet(Registry.GUST_LEAF.get(), s -> new GustParticle.Provider(s, 0.12f, 0.012f, 70));
             e.registerSpriteSet(Registry.GUST_DUST.get(), s -> new GustParticle.Provider(s, 0.05f, 0.004f, 50));

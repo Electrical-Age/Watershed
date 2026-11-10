@@ -29,13 +29,27 @@ public final class CellRenderer {
     static final int RIM = 12;
 
     /** Textured cloud puffs: position-tex-color, translucent, depth-tested without depth writes, and no terrain fog
-     *  (Baughn: the untextured puffs read as overlapping spheres). */
-    public static final com.mojang.renderpearl.api.pipeline.RenderPipeline CLOUD_PIPELINE =
+     *  (Baughn: the untextured puffs read as overlapping spheres). Watershed's own shader (cloud_puffs, vanilla's
+     *  position_tex_color plus the OIT stages), so Fabulous graphics can draw them order-independently. */
+    static final com.mojang.renderpearl.api.pipeline.RenderPipeline.Snippet CLOUD_SNIPPET =
         com.mojang.renderpearl.api.pipeline.RenderPipeline.builder(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED_SNIPPET)
-            .withLocation(net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID, "pipeline/cloud_puffs"))
+            .withVertexShader(net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID, "core/cloud_puffs"))
+            .withFragmentShader(net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID, "core/cloud_puffs"))
             .withDepthStencilState(new com.mojang.renderpearl.api.pipeline.DepthStencilState(com.mojang.renderpearl.api.pipeline.CompareOp.GREATER_THAN_OR_EQUAL, false))
             .withCull(false)
+            .buildSnippet();
+    public static final com.mojang.renderpearl.api.pipeline.RenderPipeline CLOUD_PIPELINE =
+        com.mojang.renderpearl.api.pipeline.RenderPipeline.builder(CLOUD_SNIPPET)
+            .withLocation(net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID, "pipeline/cloud_puffs"))
             .build();
+    /**
+     * The same, for Fabulous graphics: 26.3 draws all translucent custom geometry order-independently there, and a
+     * render type without these stages threw "does not have OIT pipelines set up" every frame, crashing the client
+     * (nero 2026-11-10).
+     */
+    public static final net.minecraft.client.renderer.oit.OitPipelineSet OIT_CLOUD_PIPELINES =
+        net.minecraft.client.renderer.oit.OitPipelineSet.builder(net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID, "cloud_puffs"),
+            com.mojang.renderpearl.api.pipeline.RenderPipeline.builder(CLOUD_SNIPPET)).build();
     static final net.minecraft.resources.Identifier PUFFS = net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID,
         "textures/environment/cloud_puffs.png");
     static net.minecraft.client.renderer.rendertype.RenderType cloudType;
@@ -44,7 +58,8 @@ public final class CellRenderer {
 
     static net.minecraft.client.renderer.rendertype.RenderType cloudType() {
         if (cloudType == null) cloudType = net.minecraft.client.renderer.rendertype.RenderType.create("watershed_cloud_puffs",
-            net.minecraft.client.renderer.rendertype.RenderSetup.builder(CLOUD_PIPELINE).withTexture("Sampler0", PUFFS).sortOnUpload().createRenderSetup());
+            net.minecraft.client.renderer.rendertype.RenderSetup.builder(CLOUD_PIPELINE).withTexture("Sampler0", PUFFS)
+                .setOitPipelines(OIT_CLOUD_PIPELINES).sortOnUpload().createRenderSetup());
         return cloudType;
     }
 
