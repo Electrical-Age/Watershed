@@ -32,7 +32,14 @@ public final class CellRenderer {
      *  (Baughn: the untextured puffs read as overlapping spheres). Watershed's own shader (cloud_puffs, vanilla's
      *  position_tex_color plus the OIT stages), so Fabulous graphics can draw them order-independently. */
     static final com.mojang.renderpearl.api.pipeline.RenderPipeline.Snippet CLOUD_SNIPPET =
-        com.mojang.renderpearl.api.pipeline.RenderPipeline.builder(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED_SNIPPET)
+        // (no colour target here: a snippet's targets win over the OIT stages' own, and mixed blends don't build;
+        // AdventurAgent: on GUI_TEXTURED_SNIPPET's translucent target every client crashed at startup)
+        com.mojang.renderpearl.api.pipeline.RenderPipeline.builder(net.minecraft.client.renderer.RenderPipelines.GLOBALS_SNIPPET)
+            .withBindGroupLayout(net.minecraft.client.renderer.BindGroupLayouts.PROJECTION)
+            .withBindGroupLayout(net.minecraft.client.renderer.BindGroupLayouts.DYNAMIC_TRANSFORMS)
+            .withBindGroupLayout(net.minecraft.client.renderer.BindGroupLayouts.SAMPLER0)
+            .withVertexBinding(0, com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_TEX_COLOR)
+            .withPrimitiveTopology(com.mojang.renderpearl.api.pipeline.PrimitiveTopology.QUADS)
             .withVertexShader(net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID, "core/cloud_puffs"))
             .withFragmentShader(net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID, "core/cloud_puffs"))
             .withDepthStencilState(new com.mojang.renderpearl.api.pipeline.DepthStencilState(com.mojang.renderpearl.api.pipeline.CompareOp.GREATER_THAN_OR_EQUAL, false))
@@ -41,6 +48,7 @@ public final class CellRenderer {
     public static final com.mojang.renderpearl.api.pipeline.RenderPipeline CLOUD_PIPELINE =
         com.mojang.renderpearl.api.pipeline.RenderPipeline.builder(CLOUD_SNIPPET)
             .withLocation(net.minecraft.resources.Identifier.fromNamespaceAndPath(org.erisia.watershed.Watershed.MODID, "pipeline/cloud_puffs"))
+            .withColorTargetState(new com.mojang.renderpearl.api.pipeline.ColorTargetState(com.mojang.renderpearl.api.pipeline.BlendFunction.TRANSLUCENT))
             .build();
     /**
      * The same, for Fabulous graphics: 26.3 draws all translucent custom geometry order-independently there, and a
