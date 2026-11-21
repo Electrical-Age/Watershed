@@ -344,8 +344,10 @@ public final class Weather {
                 int x = (int) Math.floor(pos[0] + r * Math.cos(a)), z = (int) Math.floor(pos[1] + r * Math.sin(a));
                 if (!level.hasChunk(x >> 4, z >> 4) || !level.isPositionEntityTicking(new net.minecraft.core.BlockPos(x, level.getSeaLevel(), z)))
                     continue;
+                // (stopped land: no strike. A strike is of the moment, so with eddies; asked at the top block, where a bolt
+                // lands, which the hasChunk check above makes safe to read)
                 if (!StasisCompat.running(level, new net.minecraft.core.BlockPos(x, level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z), z)))
-                    continue;   // (stopped land: no strike)
+                    continue;
                 net.minecraft.core.BlockPos target = ((org.erisia.watershed.mixin.ServerLevelInvoker) level)
                     .watershed$lightningTarget(new net.minecraft.core.BlockPos(x, 0, z));
                 if (!level.isRainingAt(target) && level.precipitationAt(target) == net.minecraft.world.level.biome.Biome.Precipitation.NONE) continue;
