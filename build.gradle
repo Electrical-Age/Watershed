@@ -36,8 +36,17 @@ neoForge {
     }
 }
 
+// The commit this jar is built from (git describe; "-dirty" with uncommitted changes), baked into the jar as
+// watershed-build.properties, as EA and Stasis do: the merge queue and the live-versions file read it to know what runs.
+def buildCommit = providers.exec {
+    commandLine 'git', 'describe', '--always', '--dirty', '--abbrev=12', '--exclude=*'
+    ignoreExitValue = true
+}.standardOutput.asText.map { it.trim() }.getOrElse('')
+if (!buildCommit) buildCommit = 'unknown'
+
 var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
     var replaceProperties = [
+            build_commit           : buildCommit,
             minecraft_version      : minecraft_version,
             minecraft_version_range: minecraft_version_range,
             neo_version            : neo_version,
