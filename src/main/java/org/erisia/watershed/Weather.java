@@ -64,6 +64,7 @@ public final class Weather {
     static void load(Path dir, long seed) {
         Path p = dir.resolve("climate.bin");
         cells = null;
+        ground = null;   // (a world without climate.bin, or a failed read, mustn't keep the last world's ground heights)
         if (!Files.exists(p)) {
             Watershed.LOG.info("Watershed: no climate.bin, so no rain cells (recompute the network to get one)");
             return;
@@ -84,6 +85,7 @@ public final class Weather {
             cells = new RainCells(seed, field());
             Watershed.LOG.info("Watershed: rain cells on ({}x{} climate grid)", nc, nc);
         } catch (IOException | RuntimeException ex) {
+            ground = null;
             Watershed.LOG.error("Watershed: could not load {}", p, ex);
         }
     }
