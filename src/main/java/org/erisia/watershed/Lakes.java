@@ -227,14 +227,16 @@ public final class Lakes {
                     if (level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)) != null && Watershed.painted.contains(k)
                         && syncQueued.add(k)) syncQueue.add(k);
         long e = epochNow(level);
-        // stopped lakes (Stasis): their outlet's land, read here on the main thread
+        // stopped lakes (Stasis), read here on the main thread: by the land rule (no eddies or drifting deeps: the lake's
+        // storage is kept, and mustn't stall as weather drifts by), at the lake's own surface (its spill height, at its cell)
         Set<Integer> stopped = new HashSet<>();
         for (int l : want) {
             Hydro.Lake lk = hy.lakes[l];
             int bx = lk.cx() * Cells.CELL - hy.half, bz = lk.cz() * Cells.CELL - hy.half;
-            if (!StasisCompat.running(level, new BlockPos(bx, (int) lk.spill(), bz))) stopped.add(l);
+            if (!StasisCompat.landRunning(level, new BlockPos(bx, (int) Math.floor(lk.spill()), bz))) stopped.add(l);
         }
-        // rain over stopped land doesn't run off (Stasis): the share of each lake's catchment points where time runs
+        // rain over stopped land doesn't run off (Stasis): the share of each lake's catchment points where the land runs,
+        // each asked at the ground surface there (StasisCompat.landRunsAtSurface), where the rain falls
         java.util.Map<Integer, Double> runs = new java.util.HashMap<>();
         for (int l : want) {
             Hydro.Lake lk = hy.lakes[l];
@@ -242,7 +244,7 @@ public final class Lakes {
             double w = 0, wr = 0;
             for (int i = 0; i + 2 < pt.length; i += 3) {
                 w += pt[i + 2];
-                if (StasisCompat.running(level, new BlockPos((int) pt[i], (int) lk.spill(), (int) pt[i + 1]))) wr += pt[i + 2];
+                if (StasisCompat.landRunsAtSurface(level, pt[i], pt[i + 1], lk.spill())) wr += pt[i + 2];
             }
             runs.put(l, w > 0 ? wr / w : 1);
         }

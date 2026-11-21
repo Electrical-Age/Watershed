@@ -182,8 +182,9 @@ public final class Weather {
                     continue;
                 }
                 double x = ox + i * st, z = oz + j * st, acc = 0, wsum = 0;
-                // stopped land (Stasis): its streams stand still at their usual flow
-                if (!StasisCompat.running(level, new net.minecraft.core.BlockPos((int) x, (int) sample(ground, x, z), (int) z))) {
+                // stopped land (Stasis): its streams stand still at their usual flow (the land rule at the ground surface:
+                // this grid is kept for 10 s, so no eddies)
+                if (!StasisCompat.landRunsAtSurface(level, x, z, level.getSeaLevel())) {
                     out[4 + j * n + i] = 1;
                     continue;
                 }
