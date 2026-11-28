@@ -62,14 +62,6 @@ public final class Tracer {
         return new int[]{x0 - m, z0 - m, x1 + m, z1 + m};
     }
 
-    static float hash(int x, int z, int salt) {
-        int h = x * 0x27d4eb2d ^ z * 0x165667b1 ^ salt * 0x61c88647;
-        h ^= h >>> 15;
-        h *= 0x2c1b3c6d;
-        h ^= h >>> 12;
-        return (h & 0xFFFFFF) / (float) 0x1000000;
-    }
-
     /** Smooth noise 0..1, features ~6 blocks. */
     static double noise(int x, int z) {
         double fx = x / 6.0, fz = z / 6.0;
@@ -77,7 +69,7 @@ public final class Tracer {
         double u = fx - ix, v = fz - iz;
         u = u * u * (3 - 2 * u);
         v = v * v * (3 - 2 * v);
-        double p = hash(ix, iz, 3), q = hash(ix + 1, iz, 3), r = hash(ix, iz + 1, 3), s = hash(ix + 1, iz + 1, 3);
+        double p = Hash.hash(ix, iz, 3), q = Hash.hash(ix + 1, iz, 3), r = Hash.hash(ix, iz + 1, 3), s = Hash.hash(ix + 1, iz + 1, 3);
         return (p + (q - p) * u) + ((r + (s - r) * u) - (p + (q - p) * u)) * v;
     }
 
@@ -111,7 +103,7 @@ public final class Tracer {
 
     /** The swing's raw offset at cell-line arc s (blocks), for a chain seeded by its first cell. */
     static double swing(int seed, double s, double L) {
-        double lam1 = 12 + 10 * hash(seed, 1, 5), lam2 = 5 + 4 * hash(seed, 2, 5), f1 = 6.283 * hash(seed, 3, 5), f2 = 6.283 * hash(seed, 4, 5);
+        double lam1 = 12 + 10 * Hash.hash(seed, 1, 5), lam2 = 5 + 4 * Hash.hash(seed, 2, 5), f1 = 6.283 * Hash.hash(seed, 3, 5), f2 = 6.283 * Hash.hash(seed, 4, 5);
         double fade = Math.sqrt(Math.sin(Math.PI * Math.max(0, Math.min(1, s / Math.max(1e-9, L)))));
         return 1.8 * fade * (0.75 * Math.sin(6.283 * s / lam1 + f1) + 0.35 * Math.sin(6.283 * s / lam2 + f2));
     }

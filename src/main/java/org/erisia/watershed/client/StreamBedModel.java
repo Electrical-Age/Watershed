@@ -21,6 +21,7 @@ import net.neoforged.neoforge.client.model.DynamicBlockStateModel;
 import net.neoforged.neoforge.client.model.block.CustomUnbakedBlockStateModel;
 import net.neoforged.neoforge.client.model.quad.MutableQuad;
 import org.erisia.watershed.StreamBedEntity;
+import org.erisia.watershed.core.Hash;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -105,16 +106,8 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         float u = fx - ix, v = fz - iz;
         u = u * u * (3 - 2 * u);
         v = v * v * (3 - 2 * v);
-        float a = hash(ix, iz, salt), b = hash(ix + 1, iz, salt), c = hash(ix, iz + 1, salt), d = hash(ix + 1, iz + 1, salt);
+        float a = Hash.hash(ix, iz, salt), b = Hash.hash(ix + 1, iz, salt), c = Hash.hash(ix, iz + 1, salt), d = Hash.hash(ix + 1, iz + 1, salt);
         return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
-    }
-
-    static float hash(int x, int z, int salt) {
-        int h = x * 0x27d4eb2d ^ z * 0x165667b1 ^ salt * 0x61c88647;
-        h ^= h >>> 15;
-        h *= 0x2c1b3c6d;
-        h ^= h >>> 12;
-        return (h & 0xFFFFFF) / (float) 0x1000000;
     }
 
     /**
@@ -198,7 +191,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             if ((host.is(Blocks.GRASS_BLOCK) || host.is(Blocks.PODZOL) || host.is(Blocks.MYCELIUM)) && m > 0.42f) return GROUND;
             return k < 0.45f ? DIRT : k < 0.8f ? COARSE : MUD;
         }
-        float n = noise(wx, wz, 5, 23), h = hash(wx, wz, 29);
+        float n = noise(wx, wz, 5, 23), h = Hash.hash(wx, wz, 29);
         if (host.is(Blocks.SAND) || host.is(Blocks.RED_SAND)) return n < 0.7f ? SAND : GRAVEL;
         // (moss on the rapids' stones: Baughn 2026-10-24, plants biologically right)
         if (host.is(Blocks.GRAVEL) || speed >= 2) return n < 0.55f ? GRAVEL : n < 0.8f ? (noise(wx, wz, 3, 53) < 0.45f ? MOSSY : COBBLE)
@@ -354,25 +347,25 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         if (pieces == null || speed >= 2) return;
         int tufts = 0;
         for (int t = 0; t < 8 && tufts < 3; t++) {
-            int px = (int) (hash(bx, bz, 101 + t) * 16), pz = (int) (hash(bx, bz, 201 + t) * 16);
+            int px = (int) (Hash.hash(bx, bz, 101 + t) * 16), pz = (int) (Hash.hash(bx, bz, 201 + t) * 16);
             float f = at(in, px, pz);
             if (f < 0 || f > 0.6f) continue;   // (the margin and the shallow edge, not the stream's middle)
-            if (hash(bx * 16 + px, bz * 16 + pz, 301) > (speed == 0 ? 0.55f : 0.3f)) continue;
-            int sprite = hash(bx * 16 + px, bz * 16 + pz, 307) < 0.3f ? FERN : GRASS;
-            float size = (7 + hash(bx * 16 + px, bz * 16 + pz, 311) * 5) / 16;   // 7-12 pixels
+            if (Hash.hash(bx * 16 + px, bz * 16 + pz, 301) > (speed == 0 ? 0.55f : 0.3f)) continue;
+            int sprite = Hash.hash(bx * 16 + px, bz * 16 + pz, 307) < 0.3f ? FERN : GRASS;
+            float size = (7 + Hash.hash(bx * 16 + px, bz * 16 + pz, 311) * 5) / 16;   // 7-12 pixels
             float y = ht[(px + 1) * 18 + pz + 1] / 16f;
             if (at(wet, px, pz) >= 0) y = Math.max(y, WATER - 1.5f / 16);   // (standing in the water: only the part above it shows much)
             cross(q, qb, plants[sprite], TINT_GRASS, (px + 0.5f) / 16, y, (pz + 0.5f) / 16, size,
-                hash(bx * 16 + px, bz * 16 + pz, 313) * (float) Math.PI);
+                Hash.hash(bx * 16 + px, bz * 16 + pz, 313) * (float) Math.PI);
             tufts++;
         }
-        if (speed == 0 && width(pieces) >= 1.75f && hash(bx, bz, 401) < 0.35f) {
+        if (speed == 0 && width(pieces) >= 1.75f && Hash.hash(bx, bz, 401) < 0.35f) {
             // a lily pad on open water: a spot well inside the flow, the pad within the block
             for (int t = 0; t < 4; t++) {
-                int px = 3 + (int) (hash(bx, bz, 411 + t) * 10), pz = 3 + (int) (hash(bx, bz, 421 + t) * 10);
+                int px = 3 + (int) (Hash.hash(bx, bz, 411 + t) * 10), pz = 3 + (int) (Hash.hash(bx, bz, 421 + t) * 10);
                 if (at(wet, px, pz) < 0.35f) continue;
-                float r = Math.min((4 + hash(bx, bz, 431) * 2) / 16, Math.min(Math.min(px + 0.5f, 15.5f - px), Math.min(pz + 0.5f, 15.5f - pz)) / 16);
-                pad(q, qb, plants[LILY], (px + 0.5f) / 16, WATER + 0.25f / 16, (pz + 0.5f) / 16, r, (int) (hash(bx, bz, 441) * 4));
+                float r = Math.min((4 + Hash.hash(bx, bz, 431) * 2) / 16, Math.min(Math.min(px + 0.5f, 15.5f - px), Math.min(pz + 0.5f, 15.5f - pz)) / 16);
+                pad(q, qb, plants[LILY], (px + 0.5f) / 16, WATER + 0.25f / 16, (pz + 0.5f) / 16, r, (int) (Hash.hash(bx, bz, 441) * 4));
                 break;
             }
         }

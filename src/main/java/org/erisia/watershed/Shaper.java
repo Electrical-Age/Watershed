@@ -8,6 +8,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
+import org.erisia.watershed.core.Hash;
 
 import java.util.List;
 
@@ -237,7 +238,7 @@ final class Shaper {
         for (int dx = -1; dx <= 1; dx++)
             for (int dz = -1; dz <= 1; dz++)
                 if ((dx != 0 || dz != 0) && level.getBlockState(base.offset(dx, 0, dz)).is(BlockTags.LOGS)) return false;
-        int k = (int) (hash(x, z, 61) * 4);
+        int k = (int) (Hash.hash(x, z, 61) * 4);
         for (int i = 0; i < 4; i++) {
             Direction d = Direction.from2DDataValue((k + i) & 3);
             int nx = x + d.getStepX(), nz = z + d.getStepZ();
@@ -260,11 +261,6 @@ final class Shaper {
         return false;
     }
 
-    /** A hash of a column, 0..1 (deterministic: chunks agree whatever order they are painted in). */
-    static float hash(int x, int z, int salt) {
-        return Wetland.hash(x, z, salt);
-    }
-
     /**
      * A bank (Baughn: grass beside running water wouldn't look the same): some grass within two blocks of a stream's line
      * becomes coarse dirt, rooted dirt, moss or mud. Plants grow along it (Baughn 2026-10-24: scattered plants,
@@ -284,8 +280,8 @@ final class Shaper {
         boolean shade = level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) > top + 3;
         int n = 0;
         BlockState with = g;
-        if (hash(x, z, 41) <= (near == 1 ? 0.4f : 0.15f)) {
-            float h = hash(x, z, 43);
+        if (Hash.hash(x, z, 41) <= (near == 1 ? 0.4f : 0.15f)) {
+            float h = Hash.hash(x, z, 43);
             // moss only in the shade (in the open its lime read as paint, and mud as holes: AdventurAgent), mud only at the water
             if (shade) with = h < 0.3f ? Blocks.COARSE_DIRT.defaultBlockState() : h < 0.5f ? Blocks.ROOTED_DIRT.defaultBlockState()
                 : h < 0.85f || near > 1 ? Blocks.MOSS_BLOCK.defaultBlockState() : Blocks.MUD.defaultBlockState();
@@ -300,9 +296,9 @@ final class Shaper {
             if (!a.isAir() && !a.is(Blocks.FERN) && Watershed.clearable(a)) level.setBlock(up, Blocks.AIR.defaultBlockState(), 2 | 16);
             return n;
         }
-        if (!a.isAir() || hash(x, z, 47) > (near == 1 ? 0.5f : 0.25f)) return n;
+        if (!a.isAir() || Hash.hash(x, z, 47) > (near == 1 ? 0.5f : 0.25f)) return n;
         boolean tallRoom = level.getBlockState(up.above()).isAir();
-        float k = hash(x, z, 49);
+        float k = Hash.hash(x, z, 49);
         BlockState plant;
         if (shade || with.is(Blocks.MOSS_BLOCK)) plant = k < 0.45f ? Blocks.FERN.defaultBlockState() : k < 0.65f && tallRoom ? Blocks.LARGE_FERN.defaultBlockState()
             : k < 0.8f ? Blocks.MOSS_CARPET.defaultBlockState() : Blocks.SHORT_GRASS.defaultBlockState();
