@@ -1,5 +1,7 @@
 package org.erisia.watershed;
 
+import org.erisia.watershed.core.NetCells;
+
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -46,10 +48,6 @@ public final class Network {
     public int segmentCount;
     static final int STRIDE = 8;
 
-    static long key(int a, int b) {
-        return ((long) a << 32) | (b & 0xFFFFFFFFL);
-    }
-
     Network(int half, int cell) {
         this.half = half;
         this.cell = cell;
@@ -92,7 +90,7 @@ public final class Network {
                 int d0 = (int) Math.floor(Math.min(z1, z2) - r) >> 4, d1 = (int) Math.floor(Math.max(z1, z2) + r) >> 4;
                 for (int cx = c0; cx <= c1; cx++)
                     for (int cz = d0; cz <= d1; cz++) {
-                        long k = key(cx, cz);
+                        long k = NetCells.key(cx, cz);
                         if (pass == 0) count.addTo(k, 1);
                         else {
                             int at = java.util.Arrays.binarySearch(n.chunkKeys, k);
@@ -106,7 +104,7 @@ public final class Network {
         float[] lv = new float[nl];
         Integer[] order = new Integer[nl];
         for (int i = 0; i < nl; i++) {
-            keys[i] = key(b.getInt(), b.getInt());
+            keys[i] = NetCells.key(b.getInt(), b.getInt());
             lv[i] = b.getFloat();
             order[i] = i;
         }
@@ -122,7 +120,7 @@ public final class Network {
         if (b.remaining() >= 4) {
             int nm = b.getInt();
             n.marshKeys = new long[nm];
-            for (int i = 0; i < nm; i++) n.marshKeys[i] = key(b.getInt(), b.getInt());
+            for (int i = 0; i < nm; i++) n.marshKeys[i] = NetCells.key(b.getInt(), b.getInt());
             java.util.Arrays.sort(n.marshKeys);
         }
         n.joinLakes();
@@ -138,7 +136,7 @@ public final class Network {
         for (int i = 0; i < n; i++) lakeOf[i] = i;
         for (int i = 0; i < n; i++) {
             int cx = (int) (lakeKeys[i] >> 32), cz = (int) lakeKeys[i];
-            for (long k : new long[]{key(cx + 1, cz), key(cx, cz + 1)}) {
+            for (long k : new long[]{NetCells.key(cx + 1, cz), NetCells.key(cx, cz + 1)}) {
                 int j = java.util.Arrays.binarySearch(lakeKeys, k);
                 if (j >= 0 && lakeLevels[j] == lakeLevels[i]) {
                     int a = root(i), c = root(j);
@@ -157,13 +155,13 @@ public final class Network {
     /** The lake over block column (x, z): the key of its root cell (stable across loads of the same network), or 0 if none. */
     public long lakeAt(int x, int z) {
         int cx = Math.floorDiv(x + half, cell), cz = Math.floorDiv(z + half, cell);
-        int i = java.util.Arrays.binarySearch(lakeKeys, key(cx, cz));
+        int i = java.util.Arrays.binarySearch(lakeKeys, NetCells.key(cx, cz));
         return i < 0 ? 0 : lakeKeys[lakeOf[i]] | 1L << 62;   // (bit 62: never 0)
     }
 
     /** The segments touching chunk (cx, cz). */
     public List<Segment> segmentsIn(int cx, int cz) {
-        int at = java.util.Arrays.binarySearch(chunkKeys, key(cx, cz));
+        int at = java.util.Arrays.binarySearch(chunkKeys, NetCells.key(cx, cz));
         if (at < 0) return List.of();
         List<Segment> out = new ArrayList<>(chunkStart[at + 1] - chunkStart[at]);
         for (int j = chunkStart[at]; j < chunkStart[at + 1]; j++) {
@@ -176,13 +174,13 @@ public final class Network {
     /** The lake level over block column (x, z), or NaN. */
     public float lakeLevel(int x, int z) {
         int cx = Math.floorDiv(x + half, cell), cz = Math.floorDiv(z + half, cell);
-        int i = java.util.Arrays.binarySearch(lakeKeys, key(cx, cz));
+        int i = java.util.Arrays.binarySearch(lakeKeys, NetCells.key(cx, cz));
         return i < 0 ? Float.NaN : lakeLevels[i];
     }
 
     public boolean marsh(int x, int z) {
         int cx = Math.floorDiv(x + half, cell), cz = Math.floorDiv(z + half, cell);
-        return java.util.Arrays.binarySearch(marshKeys, key(cx, cz)) >= 0;
+        return java.util.Arrays.binarySearch(marshKeys, NetCells.key(cx, cz)) >= 0;
     }
 
     public boolean excluded(double x, double z) {
