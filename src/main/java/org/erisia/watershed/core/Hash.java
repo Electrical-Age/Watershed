@@ -5,7 +5,7 @@ package org.erisia.watershed.core;
  * noise and meanders, StreamBedModel's plants and pads): one copy, so the server's terrain and the client's bed model
  * can't drift apart. MC-free, for core and client alike. Changing it moves features in newly generated terrain.
  * (It is the XOR form, symmetric under (x, z) -> (-x, -z) for odd pairs; Stasis's Noise.hashInt explains. Fixing that is
- * a design call: consolidation 2026-11-28, W3.) CellRenderer's salt-less tint hash is a different function on purpose.
+ * a design call: consolidation 2026-11-28, W3.) (CellRenderer's salt-less tint hash is this with salt 0.)
  */
 public final class Hash {
     private Hash() {
