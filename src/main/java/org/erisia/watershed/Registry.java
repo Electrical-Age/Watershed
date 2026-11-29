@@ -50,7 +50,13 @@ public final class Registry {
                 net.minecraft.resources.Identifier.fromNamespaceAndPath(Watershed.MODID, "rain_" + m))));
     }
 
+    static final DeferredRegister<net.minecraft.server.level.TicketType> TICKET_TYPES = DeferredRegister.create(Registries.TICKET_TYPE, Watershed.MODID);
+    /** /watershed paintall's tickets: load only (no ticking), never saved, no timeout (PaintAll removes them). */
+    public static final DeferredHolder<net.minecraft.server.level.TicketType, net.minecraft.server.level.TicketType> PAINT_TICKET =
+        TICKET_TYPES.register("paintall", () -> new net.minecraft.server.level.TicketType(0L, net.minecraft.server.level.TicketType.FLAG_LOADING));
+
     static void register(IEventBus modBus) {
+        TICKET_TYPES.register(modBus);
         BLOCKS.register(modBus);
         BLOCK_ENTITIES.register(modBus);
         PARTICLES.register(modBus);

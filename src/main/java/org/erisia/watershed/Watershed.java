@@ -37,6 +37,9 @@ import java.util.Set;
  * lab: a bed one block deep along each channel at its width (2.5 sqrt(Q)), lakes filled to their spill level; nothing
  * inside the exclusion circles. /watershed auto on|off paints chunks as they load (a few per tick); /watershed paint R
  * paints the loaded chunks within R chunks of the caller. Painted chunks are remembered (world/watershed/painted.txt).
+ * /watershed paintall start [N] | pause | stop | status paints every chunk already generated (on disk), N per tick
+ * (default 2), without generating any, backing off while the server is slow; it resumes by itself after a restart
+ * until stopped (PaintAll).
  */
 @Mod(Watershed.MODID)
 public final class Watershed {
@@ -70,7 +73,11 @@ public final class Watershed {
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, Watershed::tick);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> Weather.tick(e.getServer()));
-        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.server.ServerStoppingEvent.class, e -> Lakes.stop());
+        NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> PaintAll.tick(e.getServer()));
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.server.ServerStoppingEvent.class, e -> {
+            Lakes.stop();
+            PaintAll.stopping();
+        });
         modBus.addListener(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent.class, e ->
             e.registrar("2").optional().playToClient(Weather.Feed.TYPE, Weather.Feed.CODEC, (p, ctx) -> WeatherHooks.feedSink.accept(p)));
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, Watershed::loggedOut);
@@ -121,6 +128,7 @@ public final class Watershed {
         } catch (IOException | RuntimeException ex) {
             LOG.error("Watershed: could not load {}", p, ex);
         }
+        PaintAll.started(e.getServer());
     }
 
     /** The domain: the world border's square (centred on 0), at most 16384 blocks from it either way. */
@@ -208,6 +216,7 @@ public final class Watershed {
     static void chunkLoaded(ChunkEvent.Load e) {
         if (!auto || network == null || !(e.getLevel() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
         long k = e.getChunk().getPos().pack();
+        if (PaintAll.holds(k)) return;   // (loaded by /watershed paintall, which paints it in its own time)
         if (!painted.contains(k)) queue.add(k);
         else drainQueue.add(k);
     }
@@ -269,6 +278,7 @@ public final class Watershed {
                 src.sendSuccess(() -> Component.literal("Painted " + fn + " chunks."), true);
                 return n;
             })))
+            .then(PaintAll.command())
             .then(Commands.literal("wet").executes(c -> {
                 var src = c.getSource();
                 var pos = src.getPosition();
