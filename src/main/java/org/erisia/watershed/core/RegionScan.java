@@ -140,7 +140,7 @@ public final class RegionScan {
         SKIP_PARTIAL,
         /** A neighbour isn't on disk far enough for the chunk to load without generating (a neighbour's light). */
         SKIP_EDGE,
-        /** Load the chunk alone (its neighbours stay unloaded; the painter treats them as open, as at a view's edge). */
+        /** It could be loaded alone (its neighbours unloaded), but not with its neighbours (PaintAll skips these too). */
         ALONE,
         /** Load it with its 8 neighbours at full (they and their own neighbours are all on disk far enough). */
         WITH_NEIGHBOURS

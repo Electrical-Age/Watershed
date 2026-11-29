@@ -71,6 +71,7 @@ public final class Watershed {
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, Watershed::started);
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
+        NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, PaintAll::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, Watershed::tick);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> Weather.tick(e.getServer()));
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> PaintAll.tick(e.getServer()));
@@ -687,8 +688,12 @@ public final class Watershed {
         return n;
     }
 
+    /** The last paint's phases (ns): structures, lake caps, columns, lakes' sync, the rest (PaintAll logs slow paints). */
+    static final long[] paintPhases = new long[5];
+
     /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
     static void paint(ServerLevel level, LevelChunk c) {
+        long t0 = System.nanoTime(), t1, t2, t3, t4;
         painted.add(c.getPos().pack());
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         BlockState water = Blocks.WATER.defaultBlockState();
@@ -697,7 +702,9 @@ public final class Watershed {
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
         for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
         int changed = 0, skipped = 0;
+        t1 = System.nanoTime();
         capLakes(level, c, boxes);
+        t2 = System.nanoTime();
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
                 if (network.excluded(x + 0.5, z + 0.5)) continue;
@@ -758,7 +765,9 @@ public final class Watershed {
             }
         if (changed > 0) c.markUnsaved();
         if (skipped > 0) LOG.debug("Watershed: chunk {}: {} stream columns left alone (the ground changed since the compute)", c.getPos(), skipped);
+        t3 = System.nanoTime();
         if (Lakes.active()) Lakes.syncChunk(level, c);
+        t4 = System.nanoTime();
         if (changed > 0 || Lakes.active()) unfloat(level, c);
         try {
             Files.createDirectories(dir);
@@ -767,5 +776,11 @@ public final class Watershed {
         } catch (IOException ex) {
             LOG.warn("Watershed: painted.txt", ex);
         }
+        long t5 = System.nanoTime();
+        paintPhases[0] = t1 - t0;
+        paintPhases[1] = t2 - t1;
+        paintPhases[2] = t3 - t2;
+        paintPhases[3] = t4 - t3;
+        paintPhases[4] = t5 - t4;
     }
 }

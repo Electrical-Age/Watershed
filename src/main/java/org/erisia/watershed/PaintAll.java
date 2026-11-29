@@ -41,18 +41,22 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * /watershed paintall: paints every chunk the overworld has generated and not yet painted, a few per tick, gently
  * enough to run with players online (Baughn: "a rate-limited pregen command seems useful regardless"). It never
  * generates terrain: the work list comes from the region files' headers (chunks on disk), each candidate's saved status
- * and its neighbours' are read through the server's own chunk IO worker, and a chunk is loaded only where vanilla can
- * load it from disk alone (RegionScan.decide); the rest are skipped and counted.
+ * and its neighbours' are read through the server's own chunk IO worker, and a chunk is painted only where it and its 8
+ * neighbours are full on disk and vanilla can load them all from disk alone (RegionScan.decide); the rest (the rim of
+ * the generated land, and round the holes rift regeneration left) are skipped and counted, for auto-paint to do when
+ * players get there. The structure starts a chunk refers to are checked and loaded off the tick as well (wantStarts).
  *
  * Each server tick (at its end) it paints the chunks whose loads have finished, then starts up to N more loads (a
- * ticket of our own, the chunk alone or with its 8 neighbours at full, so the painter sees the same world as at
- * auto-paint), within a 10 ms budget, and starts none while the server's average tick is over 40 ms (until it falls
+ * ticket of our own, the chunk with its 8 neighbours at full, so the painter sees the same world as at auto-paint and
+ * never reaches into an unloaded chunk), within a 10 ms budget, and starts none while the server's average tick is over 40 ms (until it falls
  * under 30). A painted chunk's ticket is dropped a few seconds later (so the next row's neighbours are still loaded),
  * and the chunk unloads and saves as usual. Order: region by region, nearest the origin first; within a region row by
  * row. Progress is the painted set itself (world/watershed/painted.txt) plus the current region and state in
  * world/watershed/paintall.txt, so a restart resumes where it was (a running run starts again by itself).
  *
- * -Dwatershed.paintall=N starts it at N chunks per tick when the server starts (for a lab clone without a console).
+ * -Dwatershed.paintall=N starts it at N chunks per tick when the server starts (for a lab clone without a console);
+ * -Dwatershed.paintall.delay=S holds its loads back for the server's first S seconds (status lines are still logged
+ * every 30 s: an idle baseline to compare against).
  */
 final class PaintAll {
     private PaintAll() {
@@ -72,6 +76,8 @@ final class PaintAll {
     static int rate = 2;
     static boolean backingOff;
     static int lastTick = -1;
+    /** No loads before this server tick (-Dwatershed.paintall.delay). */
+    static int holdUntil;
 
     /** The regions (in RegionScan.ORDER) and the chunks each had on disk when the run started. */
     record Index(List<Region> regions, Map<Region, BitSet> present) {
@@ -96,12 +102,51 @@ final class PaintAll {
 
     static final ConcurrentLinkedQueue<ScanResult> results = new ConcurrentLinkedQueue<>();
 
-    record Job(long key, int radius, CompletableFuture<?> future, int startTick) {
+    /** A chunk being loaded for painting; then the structure starts it refers to (starts: their keys), loaded off the tick. */
+    static final class Job {
+        final long key;
+        final int radius, startTick;
+        final CompletableFuture<?> future;
+        long[] starts;
+        int startsFrom;
+
+        Job(long key, int radius, CompletableFuture<?> future, int startTick) {
+            this.key = key;
+            this.radius = radius;
+            this.future = future;
+            this.startTick = startTick;
+        }
+
+        long key() {
+            return key;
+        }
+
+        int radius() {
+            return radius;
+        }
     }
 
     static final List<Job> loading = new ArrayList<>();
     /** Painted chunks' tickets, to drop: {key, radius, tick}. */
     static final ArrayDeque<long[]> lingering = new ArrayDeque<>();
+    /**
+     * Structure start chunks the painted chunks referred to (key -> the tick to let go): kept loaded at
+     * structure_starts, so the painter's structure lookup (StructureManager.startsForStructure, a blocking load of each
+     * start chunk) costs once per structure instead of once per chunk of it (one big town's start, loaded again for each
+     * of its chunks, took 100-400 ms a chunk).
+     */
+    static final Long2IntOpenHashMap starts = new Long2IntOpenHashMap();
+    /** Each start chunk's state: SCANNING (its saved status being read), MISSING (not on disk at structure_starts: to look
+     *  it up would generate it, so the chunks referring to it are left to auto-paint), LOADING (ticket and load). */
+    static final Long2ByteOpenHashMap startState = new Long2ByteOpenHashMap();
+    static final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<CompletableFuture<?>> startLoads = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+    static final ConcurrentLinkedQueue<ScanResult> startResults = new ConcurrentLinkedQueue<>();
+    static final byte SCANNING = 0, MISSING = 1, LOADING = 2;
+    static final int KEEP_STARTS = 1200;
+    static long skippedStructure;
+    /** Chunks generated to full (not loaded as full from disk) while running, and while inside one of our paints. */
+    static long generated, generatedInPaint;
+    static boolean inPaint;
     /** Chunks our tickets hold at full (key -> count): auto-paint leaves them to us. */
     static final Long2IntOpenHashMap held = new Long2IntOpenHashMap();
 
@@ -139,11 +184,23 @@ final class PaintAll {
         } catch (IOException | RuntimeException ex) {
             Watershed.LOG.warn("Watershed paintall: could not read {}", stateFile(), ex);
         }
+        holdUntil = server.getTickCount() + 20 * Integer.getInteger("watershed.paintall.delay", 0);
         int prop = Integer.getInteger("watershed.paintall", 0);
         if (prop > 0 && state != State.RUNNING && state != State.INDEXING) {
             Watershed.LOG.info("Watershed paintall: starting at {} chunks per tick (-Dwatershed.paintall)", prop);
             begin(server, prop);
         }
+    }
+
+    /** ChunkEvent.Load: a chunk that reached full without having been full on disk was generated; paintall should never
+     *  cause that, so it's counted and the first few logged with where they came from. */
+    static void chunkLoaded(net.neoforged.neoforge.event.level.ChunkEvent.Load e) {
+        if (!e.isNewChunk() || state != State.RUNNING || !(e.getLevel() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
+        generated++;
+        if (inPaint) generatedInPaint++;
+        if (generated <= 5)
+            Watershed.LOG.warn("Watershed paintall: chunk {} was generated while paintall runs{}", e.getChunk().getPos(), inPaint ? ", inside a paint" : "",
+                new Throwable("where"));
     }
 
     static void stopping() {
@@ -157,7 +214,7 @@ final class PaintAll {
         if (state == State.RUNNING || state == State.INDEXING) return;
         state = State.INDEXING;
         backingOff = false;
-        paintedRun = skippedPartial = skippedEdge = alone = withNeighbours = failed = 0;
+        paintedRun = skippedPartial = skippedEdge = skippedStructure = alone = withNeighbours = failed = generated = generatedInPaint = 0;
         paintNs = paintMaxNs = paintN = 0;
         samples.clear();
         Path folder = regionFolder(server);
@@ -266,11 +323,86 @@ final class PaintAll {
         hold(k, radius, -1);
     }
 
+    /** addTicketWithRadius's radius for a ticket at structure_starts' level (negative: beyond full). */
+    static int startsRadius() {
+        return net.minecraft.server.level.ChunkLevel.byStatus(ChunkStatus.FULL) - net.minecraft.server.level.ChunkLevel.byStatus(ChunkStatus.STRUCTURE_STARTS);
+    }
+
+    /**
+     * The structure starts chunk c refers to, to load before painting it without blocking the tick (the painter's
+     * structure lookup, StructureManager.startsForStructure, loads each start chunk with a blocking call: a big town's
+     * start, perhaps upgraded from an old version on the way, held the tick 100-1400 ms). Each start's saved status is
+     * read first (a start chunk not on disk, deleted by a regen while its neighbours still refer to it, would be
+     * generated by the lookup); then it gets a ticket of ours at structure_starts, kept a minute so a structure's other
+     * chunks find it loaded, and is requested through getChunkFuture from a pool thread (on the server thread that call
+     * blocks until the chunk is there).
+     */
+    static long[] wantStarts(ServerLevel level, LevelChunk c, int tick) {
+        it.unimi.dsi.fastutil.longs.LongArrayList out = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        for (var refs : c.getAllReferences().values())
+            for (long k : refs) {
+                out.add(k);
+                boolean known = starts.containsKey(k);
+                starts.put(k, tick + KEEP_STARTS);
+                if (known) continue;
+                startState.put(k, SCANNING);
+                CollectFields cf = new CollectFields(new FieldSelector(StringTag.TYPE, "Status"));
+                level.getChunkSource().chunkMap.chunkScanner().scanChunk(new ChunkPos(ChunkPos.getX(k), ChunkPos.getZ(k)), cf).whenComplete((v, ex) -> {
+                    String st = null;
+                    if (ex == null && cf.getResult() instanceof CompoundTag t) st = t.getStringOr("Status", "");
+                    startResults.add(new ScanResult(k, st, ex != null));
+                });
+            }
+        return out.toLongArray();
+    }
+
+    static void startScanned(ServerLevel level, ScanResult r) {
+        if (!starts.containsKey(r.key())) return;
+        var cache = level.getChunkSource();
+        int x = ChunkPos.getX(r.key()), z = ChunkPos.getZ(r.key());
+        if (cache.getChunkNow(x, z) == null && statusOf(r) < ChunkStatus.STRUCTURE_STARTS.getIndex()) {
+            startState.put(r.key(), MISSING);
+            return;
+        }
+        startState.put(r.key(), LOADING);
+        cache.addTicketWithRadius(Registry.PAINT_TICKET.get(), new ChunkPos(x, z), startsRadius());
+        startLoads.put(r.key(), CompletableFuture.supplyAsync(() -> cache.getChunkFuture(x, z, ChunkStatus.STRUCTURE_STARTS, true)).thenCompose(f -> f));
+    }
+
+    /** 1: all of a job's starts are loaded; 0: still waiting; -1: one is missing. */
+    static int startsReady(Job j) {
+        int out = 1;
+        for (long k : j.starts) {
+            byte st = startState.getOrDefault(k, MISSING);
+            if (st == MISSING) return -1;
+            if (st == SCANNING) out = 0;
+            else {
+                CompletableFuture<?> f = startLoads.get(k);
+                if (f != null && !f.isDone()) out = 0;
+            }
+        }
+        return out;
+    }
+
+    static void dropStarts(ServerLevel level, int tick) {
+        for (var it = starts.long2IntEntrySet().fastIterator(); it.hasNext(); ) {
+            var e = it.next();
+            if (e.getIntValue() > tick) continue;
+            long k = e.getLongKey();
+            if (level != null && startState.get(k) == LOADING)
+                level.getChunkSource().removeTicketWithRadius(Registry.PAINT_TICKET.get(), new ChunkPos(ChunkPos.getX(k), ChunkPos.getZ(k)), startsRadius());
+            startState.remove(k);
+            startLoads.remove(k);
+            it.remove();
+        }
+    }
+
     static void releaseAll(ServerLevel level) {
         if (level != null) {
             for (Job j : loading) release(level, j.key(), j.radius());
             for (long[] l : lingering) release(level, l[0], (int) l[1]);
         }
+        dropStarts(level, Integer.MAX_VALUE);
         loading.clear();
         lingering.clear();
         held.clear();
@@ -286,6 +418,10 @@ final class PaintAll {
             ScanResult r = results.poll();
             outstanding--;
             if (queued.contains(r.key())) status.put(r.key(), statusOf(r));
+        }
+        while (!startResults.isEmpty()) {
+            ScanResult r = startResults.poll();
+            if (state == State.RUNNING) startScanned(server.overworld(), r);
         }
         if (state == State.INDEXING && pendingIndex != null && Watershed.network != null) {
             Index ix = pendingIndex;
@@ -303,6 +439,7 @@ final class PaintAll {
             long[] l = lingering.poll();
             release(level, l[0], (int) l[1]);
         }
+        if (tick % 20 == 0) dropStarts(level, tick);
 
         double mspt = server.getAverageTickTimeNanos() / 1e6;
         if (backingOff ? mspt < RESUME_MSPT : mspt > BACKOFF_MSPT) {
@@ -310,40 +447,62 @@ final class PaintAll {
             Watershed.LOG.info("Watershed paintall: {} (average tick {} ms)", backingOff ? "backing off" : "going on", String.format("%.1f", mspt));
         }
 
-        // paint the chunks whose loads are done
+        // paint the chunks whose loads are done (and their structures' starts)
         for (Iterator<Job> it = loading.iterator(); it.hasNext() && System.nanoTime() - t0 < BUDGET_NS; ) {
             Job j = it.next();
-            if (!j.future().isDone()) {
-                if (tick - j.startTick() > LOAD_TIMEOUT) {
+            if (!j.future.isDone()) {
+                if (tick - j.startTick > LOAD_TIMEOUT) {
                     it.remove();
-                    release(level, j.key(), j.radius());
+                    release(level, j.key, j.radius);
                     failed++;
                 }
                 continue;
             }
-            it.remove();
-            LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(j.key()), ChunkPos.getZ(j.key()));
+            LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(j.key), ChunkPos.getZ(j.key));
             if (c == null) {
-                release(level, j.key(), j.radius());
+                it.remove();
+                release(level, j.key, j.radius);
                 failed++;
                 continue;
             }
-            if (!Watershed.painted.contains(j.key())) {
+            if (j.starts == null) {
+                j.starts = wantStarts(level, c, tick);
+                j.startsFrom = tick;
+            }
+            int ready = startsReady(j);
+            if (ready == 0 && tick - j.startsFrom < LOAD_TIMEOUT) continue;
+            it.remove();
+            if (ready < 0) {
+                skippedStructure++;
+                lingering.add(new long[]{j.key, j.radius, tick + linger()});
+                continue;
+            }
+            if (!Watershed.painted.contains(j.key)) {
                 long p0 = System.nanoTime();
-                Watershed.paint(level, c);
+                inPaint = true;
+                try {
+                    Watershed.paint(level, c);
+                } finally {
+                    inPaint = false;
+                }
                 long dt = System.nanoTime() - p0;
                 paintNs += dt;
                 paintN++;
                 paintMaxNs = Math.max(paintMaxNs, dt);
+                if (dt > 100_000_000L) {
+                    long[] ph = Watershed.paintPhases;
+                    Watershed.LOG.info("Watershed paintall: chunk {} took {} ms to paint (structures {}, lake caps {}, columns {}, lakes {}, the rest {} ms)",
+                        c.getPos(), dt / 1_000_000, ph[0] / 1_000_000, ph[1] / 1_000_000, ph[2] / 1_000_000, ph[3] / 1_000_000, ph[4] / 1_000_000);
+                }
                 paintedRun++;
                 remaining--;
             }
-            lingering.add(new long[]{j.key(), j.radius(), tick + linger()});
+            lingering.add(new long[]{j.key, j.radius, tick + linger()});
         }
 
         // start more
         int started = 0;
-        while (!backingOff && started < rate && loading.size() < 4 * rate && System.nanoTime() - t0 < BUDGET_NS) {
+        while (!backingOff && tick >= holdUntil && started < rate && loading.size() < 4 * rate && System.nanoTime() - t0 < BUDGET_NS) {
             if (region == null) {
                 finish(level);
                 return;
@@ -375,10 +534,13 @@ final class PaintAll {
             switch (mode) {
                 case SKIP_PARTIAL -> skippedPartial++;
                 case SKIP_EDGE -> skippedEdge++;
-                default -> {
-                    int r = mode == RegionScan.Mode.WITH_NEIGHBOURS ? 1 : 0;
-                    if (r == 1) withNeighbours++;
-                    else alone++;
+                // (not alone either: the painter reads up to 2 blocks past its chunk unguarded, BlockEntity.setChanged's
+                // comparator update from a stream bed for one, and a neighbour loaded that way, not full on disk,
+                // was generated, and then auto-painted, generating its own neighbours: 13 new chunks in the lab)
+                case ALONE -> alone++;
+                case WITH_NEIGHBOURS -> {
+                    int r = 1;
+                    withNeighbours++;
                     hold(k, r, 1);
                     CompletableFuture<?> f = level.getChunkSource().addTicketAndLoadWithRadius(Registry.PAINT_TICKET.get(), new ChunkPos(cx, cz), r);
                     loading.add(new Job(k, r, f, tick));
@@ -405,8 +567,8 @@ final class PaintAll {
         resumeAt = null;
         save("done");
         lastMessage = "finished: painted " + paintedRun + " this run";
-        Watershed.LOG.info("Watershed paintall: done; painted {} chunks this run, skipped {} not fully generated and {} at the edge of the generated land",
-            paintedRun, skippedPartial, skippedEdge);
+        Watershed.LOG.info("Watershed paintall: done; painted {} chunks this run, skipped {} not fully generated, {} at the edge of the generated land, "
+            + "{} beside a chunk not full, {} for a missing structure start", paintedRun, skippedPartial, skippedEdge, alone, skippedStructure);
     }
 
     static double chunksPerSecond() {
@@ -419,7 +581,7 @@ final class PaintAll {
     static String describe(MinecraftServer server) {
         if (state == State.STOPPED) return "paintall is stopped" + (lastMessage.isEmpty() ? "" : " (" + lastMessage + ")") + ".";
         if (state == State.DONE) return "paintall finished: painted " + paintedRun + " chunks; skipped " + skippedPartial + " not fully generated, "
-            + skippedEdge + " at the edge of the generated land.";
+            + skippedEdge + " at the edge of the generated land, " + alone + " beside a chunk not full, " + skippedStructure + " for a missing structure start.";
         if (state == State.INDEXING) return "paintall: reading the region files' headers...";
         double cps = chunksPerSecond();
         long[] times = server.getTickTimesNanos();
@@ -427,13 +589,14 @@ final class PaintAll {
         for (long t : times) max = Math.max(max, t);
         String eta = cps > 0 ? duration((long) (Math.max(0, remaining) / cps)) : "?";
         return String.format("paintall %s at %d per tick%s: region %s (%d of %d), painted %d this run, about %d of %d generated chunks left; "
-                + "%.1f chunks/s, ETA %s; skipped %d not fully generated, %d at the generated edge; %d loaded alone, %d with neighbours, %d failed; "
-                + "tick avg %.1f ms max %.1f ms; paint avg %.1f ms max %.1f ms; %d loads in flight, %d tickets lingering, %d chunks loaded",
-            state == State.PAUSED ? "paused" : "running", rate, backingOff ? " (backing off: the server is slow)" : "",
+                + "%.1f chunks/s, ETA %s; skipped %d not fully generated, %d at the generated edge, %d beside a chunk not full, %d for a missing structure start; %d loaded, %d failed; %d chunks generated meanwhile (%d inside a paint); "
+                + "tick avg %.1f ms max %.1f ms; paint avg %.1f ms max %.1f ms; %d loads in flight, %d tickets lingering, %d structure starts kept, %d chunks loaded",
+            state == State.PAUSED ? "paused" : "running", rate, backingOff ? " (backing off: the server is slow)" : server.getTickCount() < holdUntil
+                ? " (held back for " + (holdUntil - server.getTickCount()) / 20 + " s more)" : "",
             region == null ? "-" : "r." + region.x() + "." + region.z(), index == null ? 0 : Math.min(regionIdx + 1, index.regions().size()),
-            index == null ? 0 : index.regions().size(), paintedRun, Math.max(0, remaining), total, cps, eta, skippedPartial, skippedEdge, alone,
-            withNeighbours, failed, server.getAverageTickTimeNanos() / 1e6, max / 1e6, paintN == 0 ? 0 : paintNs / 1e6 / paintN, paintMaxNs / 1e6,
-            loading.size(), lingering.size(), server.overworld().getChunkSource().getLoadedChunksCount());
+            index == null ? 0 : index.regions().size(), paintedRun, Math.max(0, remaining), total, cps, eta, skippedPartial, skippedEdge, alone, skippedStructure,
+            withNeighbours, failed, generated, generatedInPaint, server.getAverageTickTimeNanos() / 1e6, max / 1e6, paintN == 0 ? 0 : paintNs / 1e6 / paintN, paintMaxNs / 1e6,
+            loading.size(), lingering.size(), starts.size(), server.overworld().getChunkSource().getLoadedChunksCount());
     }
 
     static String duration(long s) {
