@@ -340,11 +340,16 @@ public final class Lakes {
     static final java.util.Map<Integer, Boolean> frozenLakes = new java.util.concurrent.ConcurrentHashMap<>();
 
     static boolean frozen(ServerLevel level, int l) {
-        return frozenLakes.computeIfAbsent(l, k -> {
-            Hydro.Lake lk = hy.lakes[k];
-            int bx = lk.cx() * Cells.CELL - hy.half, bz = lk.cz() * Cells.CELL - hy.half;
-            return Watershed.frozen(level, bx, (int) Math.floor(lk.spill()) + 1, bz);
-        });
+        Boolean known = frozenLakes.get(l);
+        if (known != null) return known;
+        Hydro.Lake lk = hy.lakes[l];
+        int bx = lk.cx() * Cells.CELL - hy.half, bz = lk.cz() * Cells.CELL - hy.half, y = (int) Math.floor(lk.spill()) + 1;
+        // (its cell's chunk not loaded, or off the server thread: the biome alone, not kept, so the ground decides once
+        // it is loaded; reading it would load the chunk on the spot, generating it if it isn't full)
+        if (level.getChunkSource().getChunkNow(bx >> 4, bz >> 4) == null) return Watershed.coldBiome(level, bx, y, bz);
+        boolean f = Watershed.frozen(level, bx, y, bz);
+        frozenLakes.put(l, f);
+        return f;
     }
 
     static boolean waterPlant(BlockState s) {
@@ -413,7 +418,7 @@ public final class Lakes {
                 for (int dy = -1; dy <= 1; dy++)
                     for (int dz = -1; dz <= 1; dz++) {
                         BlockPos o = p.offset(dx, dy, dz);
-                        if (!level.hasChunkAt(o) || seen.containsKey(o)) continue;
+                        if (!Watershed.loaded(level, o) || seen.containsKey(o)) continue;
                         BlockState os = level.getBlockState(o);
                         // from leaves only to more leaves (not into the next tree's trunk), and not too far
                         if (woody(os) && log || wildLeaves(os) && dist < LEAF_REACH) {
@@ -431,7 +436,7 @@ public final class Lakes {
         int k = 0;
         while (!loose.isEmpty() && k < 4000) {
             BlockPos o = loose.poll();
-            if (!level.hasChunkAt(o)) continue;
+            if (!Watershed.loaded(level, o)) continue;
             BlockState os = level.getBlockState(o);
             if (os.isAir() || !os.getFluidState().isEmpty() || os.canSurvive(level, o)) continue;
             level.setBlock(o, Blocks.AIR.defaultBlockState(), 2 | 16);

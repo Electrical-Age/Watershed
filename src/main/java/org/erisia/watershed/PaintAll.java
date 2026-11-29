@@ -167,8 +167,16 @@ final class PaintAll {
     static final byte SCANNING = 0, MISSING = 1, LOADING = 2;
     static final int KEEP_STARTS = 1200;
     static long skippedStructure;
+    /** Chunks whose paint threw: never tried again by paintall (world/watershed/paintall-failed.txt, one key a line). */
+    static final LongOpenHashSet failedKeys = new LongOpenHashSet();
+    static long errors;
+    static final int MAX_ERRORS = Integer.getInteger("watershed.paintall.maxErrors", 20);
+    static final int MAX_RATE = 8;
+    /** A pause asked for where it can't be done at once (inside an event): done at the end of the tick. */
+    static String pauseRequest;
+    static long generatedBeside, generatedOther;
     /** Chunks generated to full (not loaded as full from disk) while running, and while inside one of our paints. */
-    static long generated, generatedInPaint;
+    static long generated, generatedInPaint;   // (generated: in our own chunks or inside a paint, which pauses the run)
     static boolean inPaint;
     /** Chunks our tickets hold at full (key -> count): auto-paint leaves them to us. */
     static final Long2IntOpenHashMap held = new Long2IntOpenHashMap();
@@ -191,6 +199,19 @@ final class PaintAll {
     static void started(MinecraftServer server) {
         state = State.STOPPED;
         resumeAt = null;
+        failedKeys.clear();
+        try {
+            Path ff = Watershed.dir.resolve("paintall-failed.txt");
+            if (Files.exists(ff))
+                for (String l : Files.readAllLines(ff, java.nio.charset.StandardCharsets.ISO_8859_1))
+                    try {
+                        if (!l.isBlank()) failedKeys.add(Long.parseLong(l.trim().split("\\s+")[0]));
+                    } catch (NumberFormatException ex) {
+                        Watershed.LOG.warn("Watershed paintall: paintall-failed.txt: skipping a bad line \"{}\"", l.trim());
+                    }
+        } catch (IOException ex) {
+            Watershed.LOG.warn("Watershed paintall: paintall-failed.txt", ex);
+        }
         try {
             Path f = stateFile();
             if (Files.exists(f)) {
@@ -198,7 +219,7 @@ final class PaintAll {
                 for (String l : Files.readAllLines(f)) {
                     String[] w = l.trim().split("\\s+");
                     if (w.length >= 2 && w[0].equals("state")) st = w[1];
-                    if (w.length >= 2 && w[0].equals("rate")) rate = Math.max(1, Math.min(50, Integer.parseInt(w[1])));
+                    if (w.length >= 2 && w[0].equals("rate")) rate = Math.max(1, Math.min(MAX_RATE, Integer.parseInt(w[1])));
                     if (w.length >= 3 && w[0].equals("region")) resumeAt = new Region(Integer.parseInt(w[1]), Integer.parseInt(w[2]));
                     if (w.length >= 4 && w[0].equals("memory"))
                         memory.set(Integer.parseInt(w[1]) / 100.0, Integer.parseInt(w[2]) / 100.0, Integer.parseInt(w[3]) / 100.0, memory.stopMillis);
@@ -210,22 +231,57 @@ final class PaintAll {
             Watershed.LOG.warn("Watershed paintall: could not read {}", stateFile(), ex);
         }
         holdUntil = server.getTickCount() + 20 * Integer.getInteger("watershed.paintall.delay", 0);
-        int prop = Integer.getInteger("watershed.paintall", 0);
+        int prop = Math.min(MAX_RATE, Integer.getInteger("watershed.paintall", 0));
         if (prop > 0 && state != State.RUNNING && state != State.INDEXING) {
             Watershed.LOG.info("Watershed paintall: starting at {} chunks per tick (-Dwatershed.paintall)", prop);
             begin(server, prop);
         }
     }
 
-    /** ChunkEvent.Load: a chunk that reached full without having been full on disk was generated; paintall should never
-     *  cause that, so it's counted and the first few logged with where they came from. */
+    /**
+     * ChunkEvent.Load: a chunk that reached full without having been full on disk was generated. In one of our own
+     * chunks or inside one of our paints, paintall caused it, and it pauses (it should never happen). Beside our
+     * chunks, it's most likely another mod's code reacting to our loads (Stasis Delvers' crystal sweep did, in the lab):
+     * counted and the first few traced, no pause. Elsewhere: counted only.
+     */
     static void chunkLoaded(net.neoforged.neoforge.event.level.ChunkEvent.Load e) {
         if (!e.isNewChunk() || state != State.RUNNING || !(e.getLevel() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
-        generated++;
-        if (inPaint) generatedInPaint++;
-        if (generated <= 5)
-            Watershed.LOG.warn("Watershed paintall: chunk {} was generated while paintall runs{}", e.getChunk().getPos(), inPaint ? ", inside a paint" : "",
+        long k = e.getChunk().getPos().pack();
+        if (inPaint || held.containsKey(k)) {
+            generated++;
+            if (inPaint) generatedInPaint++;
+            Watershed.LOG.warn("Watershed paintall: chunk {} was generated by paintall{}; pausing", e.getChunk().getPos(), inPaint ? " (inside a paint)" : "",
                 new Throwable("where"));
+            pauseRequest = "it generated chunk " + e.getChunk().getPos();
+            return;
+        }
+        boolean beside = false;
+        int x = ChunkPos.getX(k), z = ChunkPos.getZ(k);
+        for (int dx = -1; dx <= 1 && !beside; dx++)
+            for (int dz = -1; dz <= 1; dz++)
+                if (held.containsKey(ChunkPos.pack(x + dx, z + dz))) {
+                    beside = true;
+                    break;
+                }
+        if (!beside) {
+            generatedOther++;
+            return;
+        }
+        generatedBeside++;
+        if (generatedBeside <= 5)
+            Watershed.LOG.warn("Watershed paintall: chunk {}, beside one paintall holds, was generated (by other code; not pausing)", e.getChunk().getPos(),
+                new Throwable("where"));
+    }
+
+    static void pause(ServerLevel level, String reason) {
+        state = State.PAUSED;
+        pauseReason = reason;
+        releaseAll(level);
+        save("paused");
+    }
+
+    static boolean done(long k) {
+        return Watershed.painted.contains(k) || failedKeys.contains(k);
     }
 
     static void stopping() {
@@ -243,6 +299,8 @@ final class PaintAll {
         memory.reset();
         pauseReason = "";
         paintedRun = skippedPartial = skippedEdge = skippedStructure = alone = withNeighbours = failed = generated = generatedInPaint = 0;
+        errors = generatedBeside = generatedOther = 0;
+        pauseRequest = null;
         paintNs = paintMaxNs = paintN = 0;
         samples.clear();
         Path folder = regionFolder(server);
@@ -295,8 +353,8 @@ final class PaintAll {
         regionPresent = RegionScan.present(regionFolder(level.getServer()).resolve("r." + region.x() + "." + region.z() + ".mca"));
         resumeAt = region;
         save("running");
-        for (int i = RegionScan.next(region, regionPresent, 0, Watershed.painted::contains); i < RegionScan.CHUNKS;
-             i = RegionScan.next(region, regionPresent, i + 1, Watershed.painted::contains)) {
+        for (int i = RegionScan.next(region, regionPresent, 0, PaintAll::done); i < RegionScan.CHUNKS;
+             i = RegionScan.next(region, regionPresent, i + 1, PaintAll::done)) {
             int cx = region.chunkX(i), cz = region.chunkZ(i);
             for (int dx = -2; dx <= 2; dx++)
                 for (int dz = -2; dz <= 2; dz++) need(level, cx + dx, cz + dz);
@@ -443,6 +501,25 @@ final class PaintAll {
 
     /** End of each server tick. */
     static void tick(MinecraftServer server) {
+        try {
+            tickInner(server);
+            if (pauseRequest != null && state == State.RUNNING) {
+                Watershed.LOG.warn("Watershed paintall: PAUSED: {}; /watershed paintall start resumes it", pauseRequest);
+                pause(server.overworld(), pauseRequest);
+            }
+            pauseRequest = null;
+        } catch (RuntimeException ex) {
+            // (never take the server down: paintall resumes by itself after a restart, so a crash would loop)
+            Watershed.LOG.error("Watershed paintall: PAUSED: an error in its tick", ex);
+            try {
+                pause(server.overworld(), "error: " + ex);
+            } catch (RuntimeException ex2) {
+                state = State.PAUSED;
+            }
+        }
+    }
+
+    static void tickInner(MinecraftServer server) {
         while (!results.isEmpty()) {
             ScanResult r = results.poll();
             outstanding--;
@@ -495,14 +572,24 @@ final class PaintAll {
                 failed++;
                 continue;
             }
-            if (j.starts == null) {
-                j.starts = wantStarts(level, c, tick);
-                j.startsFrom = tick;
+            int ready;
+            try {
+                if (j.starts == null) {
+                    j.starts = wantStarts(level, c, tick);
+                    j.startsFrom = tick;
+                }
+                ready = startsReady(j);
+            } catch (RuntimeException ex) {
+                it.remove();
+                fail(level, j, c, ex, tick);
+                if (state != State.RUNNING) return;   // (paused: the job lists were cleared under the iterator)
+                continue;
             }
-            int ready = startsReady(j);
             if (ready == 0 && tick - j.startsFrom < LOAD_TIMEOUT) continue;
             it.remove();
-            if (ready < 0) {
+            // (a start still not loaded after the timeout: painting would look it up with a blocking load, which can
+            // generate it; skipped like a missing one)
+            if (ready <= 0) {
                 skippedStructure++;
                 lingering.add(new long[]{j.key, j.radius, tick + linger()});
                 continue;
@@ -512,6 +599,11 @@ final class PaintAll {
                 inPaint = true;
                 try {
                     Watershed.paint(level, c);
+                } catch (RuntimeException ex) {
+                    inPaint = false;
+                    fail(level, j, c, ex, tick);
+                    if (state != State.RUNNING) return;
+                    continue;
                 } finally {
                     inPaint = false;
                 }
@@ -537,7 +629,7 @@ final class PaintAll {
                 finish(level);
                 return;
             }
-            cursor = RegionScan.next(region, regionPresent, cursor, Watershed.painted::contains);
+            cursor = RegionScan.next(region, regionPresent, cursor, PaintAll::done);
             if (cursor >= RegionScan.CHUNKS) {
                 regionIdx++;
                 enterRegion(level);
@@ -590,6 +682,35 @@ final class PaintAll {
         }
     }
 
+    /** A chunk whose starts or paint threw: logged, never tried again, and after MAX_ERRORS of them the run pauses. */
+    static void fail(ServerLevel level, Job j, LevelChunk c, RuntimeException ex, int tick) {
+        errors++;
+        failed++;
+        Watershed.LOG.error("Watershed paintall: painting chunk {} failed ({} so far); it won't be tried again (paintall-failed.txt)", c.getPos(), errors, ex);
+        // (paint marks painted first and writes painted.txt last: undone, so the set matches the file)
+        Watershed.painted.remove(j.key);
+        Watershed.loadedPainted.remove(j.key);
+        failedKeys.add(j.key);
+        try {
+            Files.writeString(Watershed.dir.resolve("paintall-failed.txt"), j.key + " " + c.getPos().x() + " " + c.getPos().z() + "\n",
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        } catch (IOException e2) {
+            Watershed.LOG.warn("Watershed paintall: paintall-failed.txt", e2);
+        }
+        lingering.add(new long[]{j.key, j.radius, tick + linger()});
+        if (errors >= MAX_ERRORS) {
+            Watershed.LOG.warn("Watershed paintall: PAUSED: {} chunks failed to paint; /watershed paintall start resumes it", errors);
+            pause(level, errors + " chunks failed to paint");
+        }
+    }
+
+    /** A structure start paintall loaded and holds (Watershed.loadedStructureBoxes). */
+    static boolean startLoaded(long k) {
+        if (startState.get(k) != LOADING) return false;
+        CompletableFuture<?> f = startLoads.get(k);
+        return f != null && f.isDone() && !f.isCompletedExceptionally();
+    }
+
     static void finish(ServerLevel level) {
         if (!loading.isEmpty() || !lingering.isEmpty()) return;   // (the last ones first)
         state = State.DONE;
@@ -604,17 +725,37 @@ final class PaintAll {
     /** The heap's use right after the last collection, {used, max} in bytes: the old generation's collection usage
      *  (G1 Old Gen and the like; the heap's max where the pool has none), or null before any collection. */
     static long[] heapAfterGc() {
+        java.util.Set<String> heapPools = new java.util.HashSet<>();
         for (var pool : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
-            if (pool.getType() != java.lang.management.MemoryType.HEAP || !pool.isCollectionUsageThresholdSupported()) continue;
+            if (pool.getType() != java.lang.management.MemoryType.HEAP) continue;
+            heapPools.add(pool.getName());
             String n = pool.getName();
-            if (!(n.contains("Old") || n.contains("Tenured"))) continue;
+            if (!pool.isCollectionUsageThresholdSupported() || !(n.contains("Old") || n.contains("Tenured"))) continue;
+            memorySource = "old generation";
             var u = pool.getCollectionUsage();
             if (u == null || u.getUsed() <= 0) return null;
             long max = u.getMax() > 0 ? u.getMax() : Runtime.getRuntime().maxMemory();
             return new long[]{u.getUsed(), max};
         }
-        return null;
+        // (no old generation: ZGC, Shenandoah: the whole heap after the latest collection, from the collectors' last GC info)
+        com.sun.management.GcInfo last = null;
+        for (var gc : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans())
+            if (gc instanceof com.sun.management.GarbageCollectorMXBean sgc) {
+                var info = sgc.getLastGcInfo();
+                if (info != null && (last == null || info.getEndTime() > last.getEndTime())) last = info;
+            }
+        if (last == null) {
+            memorySource = heapPools.isEmpty() ? null : memorySource;
+            return null;
+        }
+        memorySource = "whole heap";
+        long used = 0;
+        for (var en : last.getMemoryUsageAfterGc().entrySet()) if (heapPools.contains(en.getKey())) used += en.getValue().getUsed();
+        return used > 0 ? new long[]{used, Runtime.getRuntime().maxMemory()} : null;
     }
+
+    /** Where heapAfterGc's figure comes from ("old generation", "whole heap"), null while there's nothing to read. */
+    static String memorySource;
 
     static double heapFraction(long[] h) {
         return h == null ? Double.NaN : (double) h[0] / h[1];
@@ -647,7 +788,8 @@ final class PaintAll {
 
     static String memoryText() {
         long[] h = heapAfterGc();
-        String now = h == null ? "not measured yet" : String.format("%d MB of %d (%.0f %%)", h[0] >> 20, h[1] >> 20, 100.0 * h[0] / h[1]);
+        String now = h == null ? (memorySource == null ? "memory guard: off, no old-gen pool or GC info yet" : "not measured yet")
+            : String.format("%d MB of %d (%.0f %%, %s)", h[0] >> 20, h[1] >> 20, 100.0 * h[0] / h[1], memorySource);
         String trend = heapTrend.size() < 2 ? "" : String.format(", trend %+d MB over %d min", heapTrend.peekLast() - heapTrend.peekFirst(), heapTrend.size() - 1);
         return now + trend;
     }
@@ -668,9 +810,12 @@ final class PaintAll {
         long[] times = server.getTickTimesNanos();
         long max = 0;
         for (long t : times) max = Math.max(max, t);
-        String eta = cps > 0 ? duration((long) (Math.max(0, remaining) / cps)) : "?";
+        // (the skipped share so far taken out of what's left)
+        long tried = paintedRun + skippedPartial + skippedEdge + alone + skippedStructure + failed;
+        double share = tried > 0 ? (double) paintedRun / tried : 1;
+        String eta = cps > 0 ? duration((long) (Math.max(0, remaining) * share / cps)) : "?";
         return String.format("paintall %s at %d per tick%s: region %s (%d of %d), painted %d this run, about %d of %d generated chunks left; "
-                + "%.1f chunks/s, ETA %s; skipped %d not fully generated, %d at the generated edge, %d beside a chunk not full, %d for a missing structure start; %d loaded, %d failed; %d chunks generated meanwhile (%d inside a paint); "
+                + "%.1f chunks/s, ETA %s; skipped %d not fully generated, %d at the generated edge, %d beside a chunk not full, %d for a missing structure start; %d loaded, %d failed; chunks generated: %d by paintall (%d inside a paint), %d beside its chunks, %d elsewhere; %d paint errors; "
                 + "tick avg %.1f ms max %.1f ms; paint avg %.1f ms max %.1f ms; %d loads in flight, %d tickets lingering, %d structure starts kept (%d tickets held), %d chunks loaded; "
                 + "heap after GC %s (holds over %d %%, resumes under %d %%, pauses over %d %% for %d s)",
             state == State.PAUSED ? "paused" + (pauseReason.isEmpty() ? "" : ": " + pauseReason) : "running", rate,
@@ -678,7 +823,7 @@ final class PaintAll {
                 ? " (held back for " + (holdUntil - server.getTickCount()) / 20 + " s more)" : "",
             region == null ? "-" : "r." + region.x() + "." + region.z(), index == null ? 0 : Math.min(regionIdx + 1, index.regions().size()),
             index == null ? 0 : index.regions().size(), paintedRun, Math.max(0, remaining), total, cps, eta, skippedPartial, skippedEdge, alone, skippedStructure,
-            withNeighbours, failed, generated, generatedInPaint, server.getAverageTickTimeNanos() / 1e6, max / 1e6, paintN == 0 ? 0 : paintNs / 1e6 / paintN, paintMaxNs / 1e6,
+            withNeighbours, failed, generated, generatedInPaint, generatedBeside, generatedOther, errors, server.getAverageTickTimeNanos() / 1e6, max / 1e6, paintN == 0 ? 0 : paintNs / 1e6 / paintN, paintMaxNs / 1e6,
             loading.size(), lingering.size(), starts.size(), loading.size() + lingering.size() + startState.values().intStream().filter(b -> b == LOADING).count(),
             server.overworld().getChunkSource().getLoadedChunksCount(), memoryText(), Math.round(memory.hold * 100), Math.round(memory.resume * 100),
             Math.round(memory.stop * 100), memory.stopMillis / 1000);
@@ -693,18 +838,26 @@ final class PaintAll {
         try {
             Files.createDirectories(Watershed.dir);
             if (st == null) Files.deleteIfExists(stateFile());
-            else Files.writeString(stateFile(), "state " + st + "\nrate " + rate + "\n"
+            else {
+                Path tmp = stateFile().resolveSibling("paintall.txt.tmp");
+                Files.writeString(tmp, "state " + st + "\nrate " + rate + "\n"
                 + (resumeAt != null ? "region " + resumeAt.x() + " " + resumeAt.z() + "\n" : "")
                 + "memory " + Math.round(memory.hold * 100) + " " + Math.round(memory.resume * 100) + " " + Math.round(memory.stop * 100) + "\n");
+                try {
+                    Files.move(tmp, stateFile(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+                    Files.move(tmp, stateFile(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
         } catch (IOException ex) {
             Watershed.LOG.warn("Watershed paintall: {}", stateFile(), ex);
         }
     }
 
     static LiteralArgumentBuilder<CommandSourceStack> command() {
-        return Commands.literal("paintall")
+        return Commands.literal("paintall").requires(s -> s.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
             .then(Commands.literal("start").executes(c -> start(c.getSource(), rate))
-                .then(Commands.argument("chunksPerTick", IntegerArgumentType.integer(1, 50))
+                .then(Commands.argument("chunksPerTick", IntegerArgumentType.integer(1, MAX_RATE))
                     .executes(c -> start(c.getSource(), IntegerArgumentType.getInteger(c, "chunksPerTick")))))
             .then(Commands.literal("pause").executes(c -> {
                 if (state != State.RUNNING && state != State.INDEXING) {

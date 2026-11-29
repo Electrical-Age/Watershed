@@ -94,7 +94,7 @@ final class Shaper {
     static boolean fluidNext(ServerLevel level, BlockPos p) {
         for (Direction d : Direction.Plane.HORIZONTAL) {
             BlockPos n = p.relative(d);
-            if (!level.hasChunkAt(n)) continue;
+            if (!Watershed.loaded(level, n)) continue;
             BlockState s = level.getBlockState(n);
             if (!s.getFluidState().isEmpty()) return true;
         }
@@ -194,7 +194,7 @@ final class Shaper {
 
     /** Ground at p if it is open (air or a plant): the soil under it carried up (grass stays on top), else what fillFor gives. */
     static void embed(ServerLevel level, BlockPos p) {
-        if (!level.hasChunkAt(p)) return;
+        if (!Watershed.loaded(level, p)) return;
         BlockState s = level.getBlockState(p);
         if (!(s.isAir() || Watershed.clearable(s)) || !s.getFluidState().isEmpty()) return;
         if (s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_BED.get())) return;
@@ -244,7 +244,7 @@ final class Shaper {
             int nx = x + d.getStepX(), nz = z + d.getStepZ();
             if (bedAt(net, nx, nz) != null) continue;
             BlockPos n = new BlockPos(nx, g, nz);
-            if (!level.hasChunkAt(n)) continue;
+            if (!Watershed.loaded(level, n)) continue;
             BlockState ng = level.getBlockState(n);
             if (ng.isAir() || !ng.isSolid() || !ng.getFluidState().isEmpty()) continue;
             BlockState a1 = level.getBlockState(n.above()), a2 = level.getBlockState(n.above(2));
