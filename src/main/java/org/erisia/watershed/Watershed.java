@@ -217,7 +217,9 @@ public final class Watershed {
     static void chunkLoaded(ChunkEvent.Load e) {
         if (!auto || network == null || !(e.getLevel() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
         long k = e.getChunk().getPos().pack();
-        if (PaintAll.holds(k)) return;   // (loaded by /watershed paintall, which paints it in its own time)
+        // (loaded by /watershed paintall, which paints it in its own time; a painted one is only passing through, and its
+        // lake check, with its blocking structure lookup, waits for the next time it loads)
+        if (PaintAll.holds(k)) return;
         if (!painted.contains(k)) queue.add(k);
         else drainQueue.add(k);
     }

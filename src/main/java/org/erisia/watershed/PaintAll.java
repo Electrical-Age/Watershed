@@ -282,7 +282,8 @@ final class PaintAll {
         Region r = new Region(Math.floorDiv(x, 32), Math.floorDiv(z, 32));
         BitSet b = r.equals(region) ? regionPresent : index.present().get(r);
         if (b == null || !b.get(RegionScan.index(x, z))) status.put(k, ABSENT);
-        else if (Watershed.painted.contains(k) || level.getChunkSource().getChunkNow(x, z) != null) status.put(k, (byte) ChunkStatus.FULL.getIndex());
+        // (painted doesn't mean full on disk: rift regeneration deleted painted chunks, and some are back as proto chunks)
+        else if (level.getChunkSource().getChunkNow(x, z) != null) status.put(k, (byte) ChunkStatus.FULL.getIndex());
         else scanQueue.enqueue(k);
     }
 
