@@ -265,6 +265,9 @@ final class PaintAll {
                 }
         if (!beside) {
             generatedOther++;
+            if (generatedOther <= 3)
+                Watershed.LOG.info("Watershed paintall: chunk {} was generated, away from paintall's chunks (not pausing)", e.getChunk().getPos(),
+                    new Throwable("where"));
             return;
         }
         generatedBeside++;
