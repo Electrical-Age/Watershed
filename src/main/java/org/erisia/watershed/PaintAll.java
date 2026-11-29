@@ -201,14 +201,7 @@ final class PaintAll {
         resumeAt = null;
         failedKeys.clear();
         try {
-            Path ff = Watershed.dir.resolve("paintall-failed.txt");
-            if (Files.exists(ff))
-                for (String l : Files.readAllLines(ff, java.nio.charset.StandardCharsets.ISO_8859_1))
-                    try {
-                        if (!l.isBlank()) failedKeys.add(Long.parseLong(l.trim().split("\\s+")[0]));
-                    } catch (NumberFormatException ex) {
-                        Watershed.LOG.warn("Watershed paintall: paintall-failed.txt: skipping a bad line \"{}\"", l.trim());
-                    }
+            Watershed.readLines(Watershed.dir.resolve("paintall-failed.txt"), f -> failedKeys.add(Long.parseLong(f[0])));
         } catch (IOException ex) {
             Watershed.LOG.warn("Watershed paintall: paintall-failed.txt", ex);
         }
@@ -372,7 +365,7 @@ final class PaintAll {
         BitSet b = r.equals(region) ? regionPresent : index.present().get(r);
         if (b == null || !b.get(RegionScan.index(x, z))) status.put(k, ABSENT);
         // (painted doesn't mean full on disk: rift regeneration deleted painted chunks, and some are back as proto chunks)
-        else if (level.getChunkSource().getChunkNow(x, z) != null) status.put(k, (byte) ChunkStatus.FULL.getIndex());
+        else if (Watershed.loaded(level, x, z)) status.put(k, (byte) ChunkStatus.FULL.getIndex());
         else scanQueue.enqueue(k);
     }
 
@@ -450,7 +443,7 @@ final class PaintAll {
         if (!starts.containsKey(r.key())) return;
         var cache = level.getChunkSource();
         int x = ChunkPos.getX(r.key()), z = ChunkPos.getZ(r.key());
-        if (cache.getChunkNow(x, z) == null && statusOf(r) < ChunkStatus.STRUCTURE_STARTS.getIndex()) {
+        if (!Watershed.loaded(level, x, z) && statusOf(r) < ChunkStatus.STRUCTURE_STARTS.getIndex()) {
             startState.put(r.key(), MISSING);
             return;
         }
@@ -582,7 +575,7 @@ final class PaintAll {
                     j.startsFrom = tick;
                 }
                 ready = startsReady(j);
-            } catch (RuntimeException ex) {
+            } catch (RuntimeException | StackOverflowError | LinkageError ex) {
                 it.remove();
                 fail(level, j, c, ex, tick);
                 if (state != State.RUNNING) return;   // (paused: the job lists were cleared under the iterator)
@@ -602,7 +595,7 @@ final class PaintAll {
                 inPaint = true;
                 try {
                     Watershed.paint(level, c);
-                } catch (RuntimeException ex) {
+                } catch (RuntimeException | StackOverflowError | LinkageError ex) {
                     inPaint = false;
                     fail(level, j, c, ex, tick);
                     if (state != State.RUNNING) return;
@@ -686,24 +679,32 @@ final class PaintAll {
     }
 
     /** A chunk whose starts or paint threw: logged, never tried again, and after MAX_ERRORS of them the run pauses. */
-    static void fail(ServerLevel level, Job j, LevelChunk c, RuntimeException ex, int tick) {
+    static void fail(ServerLevel level, Job j, LevelChunk c, Throwable ex, int tick) {
         errors++;
         failed++;
-        Watershed.LOG.error("Watershed paintall: painting chunk {} failed ({} so far); it won't be tried again (paintall-failed.txt)", c.getPos(), errors, ex);
-        // (paint marks painted first and writes painted.txt last: undone, so the set matches the file)
-        Watershed.painted.remove(j.key);
-        Watershed.loadedPainted.remove(j.key);
-        failedKeys.add(j.key);
-        try {
-            Files.writeString(Watershed.dir.resolve("paintall-failed.txt"), j.key + " " + c.getPos().x() + " " + c.getPos().z() + "\n",
-                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-        } catch (IOException e2) {
-            Watershed.LOG.warn("Watershed paintall: paintall-failed.txt", e2);
-        }
+        recordFailure(c, ex);
         lingering.add(new long[]{j.key, j.radius, tick + linger()});
         if (errors >= MAX_ERRORS) {
             Watershed.LOG.warn("Watershed paintall: PAUSED: {} chunks failed to paint; /watershed paintall start resumes it", errors);
             pause(level, errors + " chunks failed to paint");
+        }
+    }
+
+    /**
+     * A chunk whose paint threw (paintall's or auto-paint's): logged, taken back out of the in-memory painted set (paint
+     * marks it first and writes painted.txt last, so the set matches the file), and kept in paintall-failed.txt, which
+     * paintall, auto-paint and the lakes all skip from then on.
+     */
+    static void recordFailure(LevelChunk c, Throwable ex) {
+        long k = c.getPos().pack();
+        Watershed.LOG.error("Watershed: painting chunk {} failed; it won't be painted again (world/watershed/paintall-failed.txt)", c.getPos(), ex);
+        Watershed.painted.remove(k);
+        if (!failedKeys.add(k) || Watershed.dir == null) return;
+        try {
+            Files.writeString(Watershed.dir.resolve("paintall-failed.txt"), k + " " + c.getPos().x() + " " + c.getPos().z() + "\n",
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        } catch (IOException e2) {
+            Watershed.LOG.warn("Watershed: paintall-failed.txt", e2);
         }
     }
 
@@ -780,10 +781,7 @@ final class PaintAll {
             Watershed.LOG.info("Watershed paintall: {} (heap after GC {})", hold ? "holding back: memory" : "going on: memory is fine", memoryText());
         }
         if (v == org.erisia.watershed.core.MemoryGuard.Verdict.STOP) {
-            state = State.PAUSED;
-            pauseReason = "memory";
-            releaseAll(server.overworld());
-            save("paused");
+            pause(server.overworld(), "memory");
             Watershed.LOG.warn("Watershed paintall: PAUSED: the heap after GC stayed over {} % for {} s ({}); /watershed paintall start resumes it",
                 Math.round(memory.stop * 100), memory.stopMillis / 1000, memoryText());
         }

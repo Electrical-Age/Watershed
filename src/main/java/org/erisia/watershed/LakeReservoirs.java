@@ -123,7 +123,7 @@ final class LakeReservoirs {
             if (h == null || lake < 0) return;
             long key = chunk.getPos().pack();
             // painted first: trees out, structures drowned (their doors, lights), so the cells are read from the lake's ground
-            if (!Watershed.painted.contains(key) && Watershed.network != null) Watershed.paint(level, chunk);
+            if (!PaintAll.done(key) && Watershed.network != null) Watershed.safePaint(level, chunk);
             Hydro.Lake lk = h.lakes[lake];
             int ceil = (int) Math.floor(lk.spill()), floor = (int) Math.floor(lk.bed()) - 2;
             var boxes = Watershed.structureBoxes(level, chunk);

@@ -339,14 +339,18 @@ public final class Lakes {
     /** Per lake: in an ice or snow biome (at its bed's point), so it has no water (Watershed.frozen). */
     static final java.util.Map<Integer, Boolean> frozenLakes = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Per lake, while its cell's chunk isn't loaded: in an ice or snow biome as generated (that doesn't change). */
+    static final java.util.Map<Integer, Boolean> coldLakes = new java.util.concurrent.ConcurrentHashMap<>();
+
     static boolean frozen(ServerLevel level, int l) {
         Boolean known = frozenLakes.get(l);
         if (known != null) return known;
         Hydro.Lake lk = hy.lakes[l];
         int bx = lk.cx() * Cells.CELL - hy.half, bz = lk.cz() * Cells.CELL - hy.half, y = (int) Math.floor(lk.spill()) + 1;
-        // (its cell's chunk not loaded, or off the server thread: the biome alone, not kept, so the ground decides once
-        // it is loaded; reading it would load the chunk on the spot, generating it if it isn't full)
-        if (level.getChunkSource().getChunkNow(bx >> 4, bz >> 4) == null) return Watershed.coldBiome(level, bx, y, bz);
+        // (its cell's chunk not loaded, or off the server thread: the generated biome alone, from the biome source (no
+        // chunk touched), kept apart, so the ground decides once the chunk is loaded; reading the ground now would load
+        // the chunk on the spot, generating it if it isn't full)
+        if (!Watershed.loaded(level, bx >> 4, bz >> 4)) return coldLakes.computeIfAbsent(l, k -> Watershed.coldGeneratedBiome(level, bx, y, bz));
         boolean f = Watershed.frozen(level, bx, y, bz);
         frozenLakes.put(l, f);
         return f;

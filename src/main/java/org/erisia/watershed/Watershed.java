@@ -80,6 +80,7 @@ public final class Watershed {
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.server.ServerStoppingEvent.class, e -> {
             Lakes.stop();
             PaintAll.stopping();
+            loadedChunks.clear();
         });
         modBus.addListener(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent.class, e ->
             e.registrar("2").optional().playToClient(Weather.Feed.TYPE, Weather.Feed.CODEC, (p, ctx) -> WeatherHooks.feedSink.accept(p)));
@@ -119,32 +120,47 @@ public final class Watershed {
                 if (!Files.exists(dir.resolve("no-compute"))) startCompute(e.getServer());
             }
             // (a line torn by a hard kill, or garbage, is skipped with a warning rather than losing the rest of the start)
-            Path done = dir.resolve("painted.txt");
-            if (Files.exists(done))
-                for (String l : Files.readAllLines(done, java.nio.charset.StandardCharsets.ISO_8859_1)) {
-                    if (l.isBlank()) continue;
-                    try {
-                        painted.add(Long.parseLong(l.trim()));
-                    } catch (NumberFormatException ex) {
-                        LOG.warn("Watershed: painted.txt: skipping a bad line \"{}\"", l.trim());
-                    }
-                }
-            Path lc = dir.resolve("lake-caps.txt");
-            if (Files.exists(lc))
-                for (String l : Files.readAllLines(lc, java.nio.charset.StandardCharsets.ISO_8859_1)) {
-                    String[] f = l.trim().split("\\s+");
-                    try {
-                        if (f.length == 2) caps.merge(Long.parseLong(f[0]), Integer.parseInt(f[1]), Math::min);
-                    } catch (NumberFormatException ex) {
-                        LOG.warn("Watershed: lake-caps.txt: skipping a bad line \"{}\"", l.trim());
-                    }
-                }
+            readLines(dir.resolve("painted.txt"), f -> painted.add(Long.parseLong(f[0])));
+            readLines(dir.resolve("lake-caps.txt"), f -> {
+                if (f.length == 2) caps.merge(Long.parseLong(f[0]), Integer.parseInt(f[1]), Math::min);
+            });
             Path a = dir.resolve("auto");
             auto = Files.exists(a);
         } catch (IOException | RuntimeException ex) {
             LOG.error("Watershed: could not load {}", p, ex);
         }
         PaintAll.started(e.getServer());
+    }
+
+    /**
+     * Each non-blank line of a file of ours (split on whitespace) to use; a line it can't parse (torn by a hard kill,
+     * or garbage) is skipped with a warning rather than losing the rest. Read as Latin-1, so bad bytes can't throw.
+     */
+    static void readLines(Path p, java.util.function.Consumer<String[]> use) throws IOException {
+        if (!Files.exists(p)) return;
+        for (String l : Files.readAllLines(p, java.nio.charset.StandardCharsets.ISO_8859_1)) {
+            if (l.isBlank()) continue;
+            try {
+                use.accept(l.trim().split("\\s+"));
+            } catch (RuntimeException ex) {
+                LOG.warn("Watershed: {}: skipping a bad line \"{}\"", p.getFileName(), l.trim());
+            }
+        }
+    }
+
+    /**
+     * paint, but a paint that throws doesn't take the server down: logged, and the chunk goes on PaintAll's failed list
+     * (paintall-failed.txt), which auto-paint, /watershed paint and the lakes skip too. Errors, stack overflows and
+     * linkage errors are caught; running out of memory isn't. True if it painted.
+     */
+    static boolean safePaint(ServerLevel level, LevelChunk c) {
+        try {
+            paint(level, c);
+            return true;
+        } catch (RuntimeException | StackOverflowError | LinkageError ex) {
+            PaintAll.recordFailure(c, ex);
+            return false;
+        }
     }
 
     /** The domain: the world border's square (centred on 0), at most 16384 blocks from it either way. */
@@ -235,7 +251,9 @@ public final class Watershed {
         // (loaded by /watershed paintall, which paints it in its own time; a painted one is only passing through, and its
         // lake check, with its blocking structure lookup, waits for the next time it loads)
         if (PaintAll.holds(k)) return;
-        if (!painted.contains(k)) queue.add(k);
+        if (!painted.contains(k)) {
+            if (!PaintAll.failedKeys.contains(k)) queue.add(k);
+        }
         else drainQueue.add(k);
     }
 
@@ -252,7 +270,7 @@ public final class Watershed {
                         for (int dz = -r; dz <= r; dz++) {
                             if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
                             long k = ChunkPos.pack(pcx + dx, pcz + dz);
-                            if (!painted.contains(k) && !queue.contains(k) && level.getChunkSource().getChunkNow(pcx + dx, pcz + dz) != null) queue.add(k);
+                            if (!PaintAll.done(k) && !queue.contains(k) && loaded(level, pcx + dx, pcz + dz)) queue.add(k);
                         }
             }
         while (!drainQueue.isEmpty()) {
@@ -267,7 +285,7 @@ public final class Watershed {
         for (int i = 0; i < 4 && !queue.isEmpty(); i++) {
             long k = queue.poll();
             LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
-            if (c != null) paint(level, c);
+            if (c != null && !PaintAll.done(k)) safePaint(level, c);
         }
     }
 
@@ -287,10 +305,7 @@ public final class Watershed {
                 for (int dx = -r; dx <= r; dx++)
                     for (int dz = -r; dz <= r; dz++) {
                         LevelChunk ch = level.getChunkSource().getChunkNow((at.getX() >> 4) + dx, (at.getZ() >> 4) + dz);
-                        if (ch != null && !painted.contains(ch.getPos().pack())) {
-                            paint(level, ch);
-                            n++;
-                        }
+                        if (ch != null && !PaintAll.done(ch.getPos().pack()) && safePaint(level, ch)) n++;
                     }
                 int fn = n;
                 src.sendSuccess(() -> Component.literal("Painted " + fn + " chunks."), true);
@@ -607,28 +622,32 @@ public final class Watershed {
                     LOG.warn("Watershed: lake-caps.txt", ex);
                 }
             }
-        // (the loaded painted chunks only, from their index: walking all of painted, a million keys, took tens of ms)
+        // (the loaded painted chunks only, from the index of loaded chunks: walking all of painted, a million keys, took
+        // tens of ms)
         if (lowered && Lakes.active()) {
-            for (long k : loadedPainted.toLongArray())
-                if (k != c.getPos().pack() && level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)) != null)
+            for (long k : loadedChunks.toLongArray())
+                if (k != c.getPos().pack() && painted.contains(k) && loaded(level, ChunkPos.getX(k), ChunkPos.getZ(k)))
                     Lakes.loaded(level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)));
         } else if (lowered)
-            for (long k : loadedPainted.toLongArray()) {
+            for (long k : loadedChunks.toLongArray()) {
+                if (!painted.contains(k)) continue;
                 LevelChunk o = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
                 if (o != null && o != c) drain(level, o, PaintAll.inPaint);
             }
     }
 
-    /** The painted overworld chunks loaded now (ChunkEvent.Load / Unload, and paint): capLakes' walk. */
-    static final it.unimi.dsi.fastutil.longs.LongOpenHashSet loadedPainted = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    /**
+     * The overworld chunks loaded now (ChunkEvent.Load / Unload): capLakes' walk, which tests painted itself (so the
+     * chunks loaded before started() read painted.txt are in it too). Cleared when the server stops.
+     */
+    static final it.unimi.dsi.fastutil.longs.LongOpenHashSet loadedChunks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
     static void trackLoad(ChunkEvent.Load e) {
-        if (e.getLevel() instanceof ServerLevel sl && sl.dimension() == Level.OVERWORLD && painted.contains(e.getChunk().getPos().pack()))
-            loadedPainted.add(e.getChunk().getPos().pack());
+        if (e.getLevel() instanceof ServerLevel sl && sl.dimension() == Level.OVERWORLD) loadedChunks.add(e.getChunk().getPos().pack());
     }
 
     static void trackUnload(ChunkEvent.Unload e) {
-        if (e.getLevel() instanceof ServerLevel sl && sl.dimension() == Level.OVERWORLD) loadedPainted.remove(e.getChunk().getPos().pack());
+        if (e.getLevel() instanceof ServerLevel sl && sl.dimension() == Level.OVERWORLD) loadedChunks.remove(e.getChunk().getPos().pack());
     }
 
     static List<net.minecraft.world.level.levelgen.structure.BoundingBox> structureBoxes(ServerLevel level, LevelChunk c) {
@@ -644,7 +663,7 @@ public final class Watershed {
             for (long k : e.getValue()) {
                 // (a full chunk loaded now, or a start paintall loaded and holds: anything else could be loaded, or
                 // generated, by the lookup even without asking it to load, where some ticket covers its chunk)
-                if (level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)) == null && !PaintAll.startLoaded(k)) continue;
+                if (!loaded(level, ChunkPos.getX(k), ChunkPos.getZ(k)) && !PaintAll.startLoaded(k)) continue;
                 var start = level.getChunkSource().getChunk(ChunkPos.getX(k), ChunkPos.getZ(k), net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS, false);
                 if (start == null) continue;
                 var st = level.structureManager().getStartForStructure(e.getKey(), start);
@@ -711,7 +730,7 @@ public final class Watershed {
         if (coldBiome(level, x, y, z)) return true;
         // (not loaded: the biome alone; reading its blocks would load the chunk on the spot, generating it if it isn't
         // full: Lakes.frozen asks at a lake's cell, which may lie many chunks from the one being painted)
-        if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) return false;
+        if (!loaded(level, x >> 4, z >> 4)) return false;
         // snowy ground in a biome that isn't (Terralith's rocky mountains: AdventurAgent found streams down their snow)
         BlockState g = level.getBlockState(p.below()), a = level.getBlockState(p);
         if (g.getBlock() instanceof StreamBedBlock && level.getBlockEntity(p.below()) instanceof StreamBedEntity sb && sb.host != null) g = sb.host;
@@ -721,13 +740,29 @@ public final class Watershed {
     /** Is p's chunk loaded at full now? (hasChunkAt only asks whether a ticket covers it: reading a chunk that is covered
      *  but not loaded yet loads it on the spot, generating it if it isn't full.) */
     static boolean loaded(ServerLevel level, BlockPos p) {
-        return level.getChunkSource().getChunkNow(p.getX() >> 4, p.getZ() >> 4) != null;
+        return loaded(level, p.getX() >> 4, p.getZ() >> 4);
     }
 
-    /** An ice or snow biome at (x, y, z) (the biome lookup doesn't load chunks). */
+    /** Chunk (cx, cz) loaded at full now (false off the server thread). */
+    static boolean loaded(ServerLevel level, int cx, int cz) {
+        return level.getChunkSource().getChunkNow(cx, cz) != null;
+    }
+
+    /** An ice or snow biome at (x, y, z). (level.getBiome reads a loaded chunk's biomes, and can block on one being
+     *  loaded in a ticket's ring: for a chunk that isn't loaded, coldGeneratedBiome.) */
     static boolean coldBiome(ServerLevel level, int x, int y, int z) {
         BlockPos p = new BlockPos(x, y, z);
         return level.getBiome(p).value().coldEnoughToSnow(p, level.getSeaLevel());
+    }
+
+    /** As generated: the world generator's biome at (x, y, z), from the level's uncached biome resolver (the biome
+     *  source and its climate sampler; 26.3 has no getNoiseBiome(..., sampler) on the source itself), never touching a
+     *  chunk. */
+    static boolean coldGeneratedBiome(ServerLevel level, int x, int y, int z) {
+        var b = level.getUncachedNoiseBiome(net.minecraft.core.QuartPos.fromBlock(x), net.minecraft.core.QuartPos.fromBlock(y),
+            net.minecraft.core.QuartPos.fromBlock(z));
+        BlockPos p = new BlockPos(x, y, z);
+        return b.value().coldEnoughToSnow(p, level.getSeaLevel());
     }
 
     /**
@@ -762,7 +797,6 @@ public final class Watershed {
     static void paint(ServerLevel level, LevelChunk c) {
         long t0 = System.nanoTime(), t1, t2, t3, t4;
         painted.add(c.getPos().pack());
-        loadedPainted.add(c.getPos().pack());
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         BlockState water = Blocks.WATER.defaultBlockState();
         List<Network.Segment> segs = network.segmentsIn(c.getPos().x(), c.getPos().z());
