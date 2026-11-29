@@ -54,6 +54,13 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * row. Progress is the painted set itself (world/watershed/painted.txt) plus the current region and state in
  * world/watershed/paintall.txt, so a restart resumes where it was (a running run starts again by itself).
  *
+ * Memory (Baughn: loading chunks sometimes leaks a bit): the heap's use right after the last collection (the old
+ * generation's collection usage; it never calls System.gc) holds new loads back over 75 % of its max until it is under
+ * 65 % again, and over 85 % for a minute pauses the run ("paused: memory", logged as a warning; start resumes it).
+ * /watershed paintall memory HOLD RESUME STOP sets those percentages (kept in paintall.txt), as do
+ * -Dwatershed.paintall.memHold / memResume / memStop / memStopSeconds. Status and the 30 s log line show the heap after
+ * the last GC and its trend over the last 10 minutes.
+ *
  * -Dwatershed.paintall=N starts it at N chunks per tick when the server starts (for a lab clone without a console);
  * -Dwatershed.paintall.delay=S holds its loads back for the server's first S seconds (status lines are still logged
  * every 30 s: an idle baseline to compare against).
@@ -73,6 +80,22 @@ final class PaintAll {
     static final byte ABSENT = -1;
 
     static State state = State.STOPPED;
+    static final org.erisia.watershed.core.MemoryGuard memory = memoryGuard();
+
+    static org.erisia.watershed.core.MemoryGuard memoryGuard() {
+        try {
+            return new org.erisia.watershed.core.MemoryGuard(Integer.getInteger("watershed.paintall.memHold", 75) / 100.0,
+                Integer.getInteger("watershed.paintall.memResume", 65) / 100.0, Integer.getInteger("watershed.paintall.memStop", 85) / 100.0,
+                1000L * Integer.getInteger("watershed.paintall.memStopSeconds", 60));
+        } catch (IllegalArgumentException ex) {
+            Watershed.LOG.warn("Watershed paintall: -Dwatershed.paintall.mem* need resume <= hold <= stop; using 75/65/85 %");
+            return new org.erisia.watershed.core.MemoryGuard(0.75, 0.65, 0.85, 60_000);
+        }
+    }
+    static boolean memHold;
+    static String pauseReason = "";
+    /** The heap after GC (MB), a sample a minute, the last 11 (for the 10-minute trend). */
+    static final ArrayDeque<Long> heapTrend = new ArrayDeque<>();
     static int rate = 2;
     static boolean backingOff;
     static int lastTick = -1;
@@ -177,6 +200,8 @@ final class PaintAll {
                     if (w.length >= 2 && w[0].equals("state")) st = w[1];
                     if (w.length >= 2 && w[0].equals("rate")) rate = Math.max(1, Math.min(50, Integer.parseInt(w[1])));
                     if (w.length >= 3 && w[0].equals("region")) resumeAt = new Region(Integer.parseInt(w[1]), Integer.parseInt(w[2]));
+                    if (w.length >= 4 && w[0].equals("memory"))
+                        memory.set(Integer.parseInt(w[1]) / 100.0, Integer.parseInt(w[2]) / 100.0, Integer.parseInt(w[3]) / 100.0, memory.stopMillis);
                 }
                 if (st.equals("running")) begin(server, rate);
                 else if (st.equals("paused")) state = State.PAUSED;
@@ -214,6 +239,9 @@ final class PaintAll {
         if (state == State.RUNNING || state == State.INDEXING) return;
         state = State.INDEXING;
         backingOff = false;
+        memHold = false;
+        memory.reset();
+        pauseReason = "";
         paintedRun = skippedPartial = skippedEdge = skippedStructure = alone = withNeighbours = failed = generated = generatedInPaint = 0;
         paintNs = paintMaxNs = paintN = 0;
         samples.clear();
@@ -429,6 +457,7 @@ final class PaintAll {
             pendingIndex = null;
             indexed(server.overworld(), ix);
         }
+        if (state == State.RUNNING || state == State.PAUSED) watchMemory(server, server.getTickCount());
         if (state != State.RUNNING || Watershed.network == null) return;
         int tick = server.getTickCount();
         if (tick == lastTick) return;   // (only once per real tick)
@@ -503,7 +532,7 @@ final class PaintAll {
 
         // start more
         int started = 0;
-        while (!backingOff && tick >= holdUntil && started < rate && loading.size() < 4 * rate && System.nanoTime() - t0 < BUDGET_NS) {
+        while (!backingOff && !memHold && tick >= holdUntil && started < rate && loading.size() < 4 * rate && System.nanoTime() - t0 < BUDGET_NS) {
             if (region == null) {
                 finish(level);
                 return;
@@ -572,6 +601,57 @@ final class PaintAll {
             + "{} beside a chunk not full, {} for a missing structure start", paintedRun, skippedPartial, skippedEdge, alone, skippedStructure);
     }
 
+    /** The heap's use right after the last collection, {used, max} in bytes: the old generation's collection usage
+     *  (G1 Old Gen and the like; the heap's max where the pool has none), or null before any collection. */
+    static long[] heapAfterGc() {
+        for (var pool : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
+            if (pool.getType() != java.lang.management.MemoryType.HEAP || !pool.isCollectionUsageThresholdSupported()) continue;
+            String n = pool.getName();
+            if (!(n.contains("Old") || n.contains("Tenured"))) continue;
+            var u = pool.getCollectionUsage();
+            if (u == null || u.getUsed() <= 0) return null;
+            long max = u.getMax() > 0 ? u.getMax() : Runtime.getRuntime().maxMemory();
+            return new long[]{u.getUsed(), max};
+        }
+        return null;
+    }
+
+    static double heapFraction(long[] h) {
+        return h == null ? Double.NaN : (double) h[0] / h[1];
+    }
+
+    /** Every 20 ticks: the memory back-off; every minute: a trend sample. */
+    static void watchMemory(MinecraftServer server, int tick) {
+        if (tick % 20 != 0) return;
+        long[] h = heapAfterGc();
+        if (tick % 1200 == 0 && h != null) {
+            heapTrend.add(h[0] >> 20);
+            while (heapTrend.size() > 11) heapTrend.poll();
+        }
+        if (state != State.RUNNING) return;
+        var v = memory.update(heapFraction(h), System.currentTimeMillis());
+        boolean hold = v != org.erisia.watershed.core.MemoryGuard.Verdict.GO;
+        if (hold != memHold) {
+            memHold = hold;
+            Watershed.LOG.info("Watershed paintall: {} (heap after GC {})", hold ? "holding back: memory" : "going on: memory is fine", memoryText());
+        }
+        if (v == org.erisia.watershed.core.MemoryGuard.Verdict.STOP) {
+            state = State.PAUSED;
+            pauseReason = "memory";
+            releaseAll(server.overworld());
+            save("paused");
+            Watershed.LOG.warn("Watershed paintall: PAUSED: the heap after GC stayed over {} % for {} s ({}); /watershed paintall start resumes it",
+                Math.round(memory.stop * 100), memory.stopMillis / 1000, memoryText());
+        }
+    }
+
+    static String memoryText() {
+        long[] h = heapAfterGc();
+        String now = h == null ? "not measured yet" : String.format("%d MB of %d (%.0f %%)", h[0] >> 20, h[1] >> 20, 100.0 * h[0] / h[1]);
+        String trend = heapTrend.size() < 2 ? "" : String.format(", trend %+d MB over %d min", heapTrend.peekLast() - heapTrend.peekFirst(), heapTrend.size() - 1);
+        return now + trend;
+    }
+
     static double chunksPerSecond() {
         if (samples.size() < 2) return 0;
         long[] a = samples.peekFirst(), b = samples.peekLast();
@@ -591,13 +671,17 @@ final class PaintAll {
         String eta = cps > 0 ? duration((long) (Math.max(0, remaining) / cps)) : "?";
         return String.format("paintall %s at %d per tick%s: region %s (%d of %d), painted %d this run, about %d of %d generated chunks left; "
                 + "%.1f chunks/s, ETA %s; skipped %d not fully generated, %d at the generated edge, %d beside a chunk not full, %d for a missing structure start; %d loaded, %d failed; %d chunks generated meanwhile (%d inside a paint); "
-                + "tick avg %.1f ms max %.1f ms; paint avg %.1f ms max %.1f ms; %d loads in flight, %d tickets lingering, %d structure starts kept, %d chunks loaded",
-            state == State.PAUSED ? "paused" : "running", rate, backingOff ? " (backing off: the server is slow)" : server.getTickCount() < holdUntil
+                + "tick avg %.1f ms max %.1f ms; paint avg %.1f ms max %.1f ms; %d loads in flight, %d tickets lingering, %d structure starts kept (%d tickets held), %d chunks loaded; "
+                + "heap after GC %s (holds over %d %%, resumes under %d %%, pauses over %d %% for %d s)",
+            state == State.PAUSED ? "paused" + (pauseReason.isEmpty() ? "" : ": " + pauseReason) : "running", rate,
+            memHold ? " (holding back: memory)" : backingOff ? " (backing off: the server is slow)" : server.getTickCount() < holdUntil
                 ? " (held back for " + (holdUntil - server.getTickCount()) / 20 + " s more)" : "",
             region == null ? "-" : "r." + region.x() + "." + region.z(), index == null ? 0 : Math.min(regionIdx + 1, index.regions().size()),
             index == null ? 0 : index.regions().size(), paintedRun, Math.max(0, remaining), total, cps, eta, skippedPartial, skippedEdge, alone, skippedStructure,
             withNeighbours, failed, generated, generatedInPaint, server.getAverageTickTimeNanos() / 1e6, max / 1e6, paintN == 0 ? 0 : paintNs / 1e6 / paintN, paintMaxNs / 1e6,
-            loading.size(), lingering.size(), starts.size(), server.overworld().getChunkSource().getLoadedChunksCount());
+            loading.size(), lingering.size(), starts.size(), loading.size() + lingering.size() + startState.values().intStream().filter(b -> b == LOADING).count(),
+            server.overworld().getChunkSource().getLoadedChunksCount(), memoryText(), Math.round(memory.hold * 100), Math.round(memory.resume * 100),
+            Math.round(memory.stop * 100), memory.stopMillis / 1000);
     }
 
     static String duration(long s) {
@@ -610,7 +694,8 @@ final class PaintAll {
             Files.createDirectories(Watershed.dir);
             if (st == null) Files.deleteIfExists(stateFile());
             else Files.writeString(stateFile(), "state " + st + "\nrate " + rate + "\n"
-                + (resumeAt != null ? "region " + resumeAt.x() + " " + resumeAt.z() + "\n" : ""));
+                + (resumeAt != null ? "region " + resumeAt.x() + " " + resumeAt.z() + "\n" : "")
+                + "memory " + Math.round(memory.hold * 100) + " " + Math.round(memory.resume * 100) + " " + Math.round(memory.stop * 100) + "\n");
         } catch (IOException ex) {
             Watershed.LOG.warn("Watershed paintall: {}", stateFile(), ex);
         }
@@ -642,6 +727,20 @@ final class PaintAll {
                     + "skipping what's painted)."), true);
                 return 1;
             }))
+            .then(Commands.literal("memory").then(Commands.argument("hold", IntegerArgumentType.integer(10, 99))
+                .then(Commands.argument("resume", IntegerArgumentType.integer(5, 99)).then(Commands.argument("stop", IntegerArgumentType.integer(10, 100)).executes(c -> {
+                    int h = IntegerArgumentType.getInteger(c, "hold"), r = IntegerArgumentType.getInteger(c, "resume"), st = IntegerArgumentType.getInteger(c, "stop");
+                    if (!(r <= h && h <= st)) {
+                        c.getSource().sendFailure(Component.literal("Need resume <= hold <= stop."));
+                        return 0;
+                    }
+                    memory.set(h / 100.0, r / 100.0, st / 100.0, memory.stopMillis);
+                    if (state == State.RUNNING || state == State.INDEXING) save("running");
+                    else if (state == State.PAUSED) save("paused");
+                    c.getSource().sendSuccess(() -> Component.literal("paintall holds back over " + h + " % heap after GC, resumes under " + r
+                        + " %, pauses over " + st + " % for " + memory.stopMillis / 1000 + " s (now " + memoryText() + ")."), true);
+                    return 1;
+                })))))
             .then(Commands.literal("status").executes(c -> {
                 String s = describe(c.getSource().getServer());
                 c.getSource().sendSuccess(() -> Component.literal(s), false);
