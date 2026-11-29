@@ -9,6 +9,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import org.erisia.watershed.Weather;
+import org.erisia.watershed.core.Hash;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -77,14 +78,6 @@ public final class CellRenderer {
     record Shower(double x, double z, double r, double strength, boolean thunder, int id, double ground, double dist) {
     }
 
-    static float hash(int a, int b) {
-        int h = a * 0x27d4eb2d ^ b * 0x165667b1;
-        h ^= h >>> 15;
-        h *= 0x2c1b3c6d;
-        h ^= h >>> 12;
-        return (h & 0xFFFFFF) / (float) 0x1000000;
-    }
-
     public static void submit(SubmitCustomGeometryEvent e) {
         if (!ClientWeather.active()) return;
         var mc = Minecraft.getInstance();
@@ -119,14 +112,14 @@ public final class CellRenderer {
         e.getSubmitNodeCollector().submitCustomGeometry(e.getPoseStack(), RenderTypes.debugQuads(), (pose, buf) -> {
             for (Shower s : list) {
                 double strength = Math.min(1, s.strength());
-                double b = base - 34 * hash(s.id(), 911);
+                double b = base - 34 * Hash.hash(s.id(), 911, 0);
                 shaft(buf, pose, cam, s, strength * Math.min(1, climate * 1.2), b, wu / wm, wv / wm, Math.min(0.27, wm * 0.03), time, skyR, skyG, skyB);
             }
         });
         e.getSubmitNodeCollector().submitCustomGeometry(e.getPoseStack(), cloudType(), (pose, buf) -> {
             for (Shower s : list) {
                 // each its own base height (AdventurAgent: all in one band, they lined up on the horizon like beads)
-                double b = base - 34 * hash(s.id(), 911);
+                double b = base - 34 * Hash.hash(s.id(), 911, 0);
                 cloud(buf, pose, cam, s, Math.min(1, s.strength()), b, skyR, skyG, skyB);
             }
         });
@@ -151,7 +144,7 @@ public final class CellRenderer {
             double u0 = -1 + 2.0 * k / strips, u1 = -1 + 2.0 * (k + 1) / strips;
             // soft sides (a cosine across), and streaks that shift slowly
             double side0 = Math.cos(Math.PI / 2 * u0), side1 = Math.cos(Math.PI / 2 * u1);
-            double streak = 0.6 + 0.4 * hash(s.id(), k + (int) (time / 7) * 31);
+            double streak = 0.6 + 0.4 * Hash.hash(s.id(), k + (int) (time / 7) * 31, 0);
             int at0 = (int) (255 * alpha * side0 * streak), at1 = (int) (255 * alpha * side1 * streak);
             // top half: full; bottom: fading a little towards the ground
             double my = base - h * 0.55, mx = tx + (gx - tx) * 0.55, mz = tz + (gz - tz) * 0.55;
@@ -174,10 +167,10 @@ public final class CellRenderer {
         double top = (14 + s.r() * 0.22) * (s.thunder() ? 1.7 : 1);   // (bigger showers tower higher)
         double[][] puffs = new double[n][];
         for (int k = 0; k < n; k++) {
-            double ang = 2 * Math.PI * hash(s.id(), 3 * k), rad = s.r() * 0.8 * Math.sqrt(hash(s.id(), 3 * k + 1));
-            double size = s.r() * (0.22 + 0.2 * hash(s.id(), 7 * k + 5)) * (0.75 + 0.25 * strength);
+            double ang = 2 * Math.PI * Hash.hash(s.id(), 3 * k, 0), rad = s.r() * 0.8 * Math.sqrt(Hash.hash(s.id(), 3 * k + 1, 0));
+            double size = s.r() * (0.22 + 0.2 * Hash.hash(s.id(), 7 * k + 5, 0)) * (0.75 + 0.25 * strength);
             // the base is flat: puffs sit on it, the middle ones heaped higher
-            double y = base + size * 0.35 + top * Math.pow(hash(s.id(), 3 * k + 2), 1.3) * (1 - 0.6 * rad / s.r());
+            double y = base + size * 0.35 + top * Math.pow(Hash.hash(s.id(), 3 * k + 2, 0), 1.3) * (1 - 0.6 * rad / s.r());
             double px = s.x() + rad * Math.cos(ang), pz = s.z() + rad * Math.sin(ang);
             puffs[k] = new double[]{px, y, pz, size, -Math.hypot(px - cam.x, Math.hypot(y - cam.y, pz - cam.z)), k};
         }
@@ -189,8 +182,8 @@ public final class CellRenderer {
             int[] c = {(int) Math.min(255, g * sr), (int) Math.min(255, g * sg), (int) Math.min(255, (g + 10) * sb)};
             // near the camera a puff fades out (AdventurAgent: from inside the layer they looked like grey shards)
             double near = Math.max(0, Math.min(1, (-p[4] - p[3] * 0.6) / (p[3] * 1.2)));
-            int variant = (int) (hash(s.id(), 11 * (int) p[5] + 3) * 4) & 3;
-            puff(buf, pose, cam, p[0], p[1], p[2], p[3], (int) (255 * a * near), c, variant, hash(s.id(), 13 * (int) p[5]) > 0.5);
+            int variant = (int) (Hash.hash(s.id(), 11 * (int) p[5] + 3, 0) * 4) & 3;
+            puff(buf, pose, cam, p[0], p[1], p[2], p[3], (int) (255 * a * near), c, variant, Hash.hash(s.id(), 13 * (int) p[5], 0) > 0.5);
         }
     }
 

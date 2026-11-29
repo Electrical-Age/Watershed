@@ -1,22 +1,39 @@
 package org.erisia.watershed.core;
 
 /**
- * The column hash Watershed's worldgen and stream-bed model share (Wetland's ponds and plants, Shaper's banks, Tracer's
- * noise and meanders, StreamBedModel's plants and pads): one copy, so the server's terrain and the client's bed model
- * can't drift apart. MC-free, for core and client alike. Changing it moves features in newly generated terrain.
- * (It is the XOR form, symmetric under (x, z) -> (-x, -z) for odd pairs; Stasis's Noise.hashInt explains. Fixing that is
- * a design call: consolidation 2026-11-28, W3.) (CellRenderer's salt-less tint hash is this with salt 0.)
+ * The column hash all of Watershed shares: worldgen and painting (Wetland's ponds and plants, Shaper's banks, Tracer's
+ * noise, meanders and width wobble) and the client (StreamBedModel's floor, wobble and plants, CellRenderer's clouds).
+ * One copy, so the server's terrain and the client's bed model can't drift apart. MC-free, for core and client alike.
+ * <p>
+ * The mixing is Stasis's Noise.hashInt, copied (Watershed doesn't depend on Stasis): the coordinates go in one after
+ * another. The XOR form it replaced, x*A ^ z*B ^ salt*C, gave (x, z) and (-x, -z) the same hash whenever both are odd,
+ * so features came in pairs mirrored through the origin (consolidation 2026-11-28, W3; Baughn chose the fix: "All
+ * reachable terrain is pregenerated; we may as well fix it"). Changing it moves features only where the painter hasn't
+ * been yet (and the network's meanders at the next compute); the client's bed details re-shuffle once.
  */
 public final class Hash {
     private Hash() {
     }
 
-    /** A hash of a column and a salt, 0..1 (deterministic: chunks agree whatever order they are painted in). */
+    /** A hash of a column and a salt, 0..1 (exclusive; deterministic: chunks agree whatever order they are painted in). */
     public static float hash(int x, int z, int salt) {
-        int h = x * 0x27d4eb2d ^ z * 0x165667b1 ^ salt * 0x61c88647;
+        return (hashInt(x, 0, z, salt) >>> 8) / 16777216f;
+    }
+
+    /** 32 hashed bits of (x, y, z, seed): Stasis's Noise.hashInt, bit for bit. */
+    public static int hashInt(int x, int y, int z, int seed) {
+        int h = x * 0x8da6b343;
         h ^= h >>> 15;
-        h *= 0x2c1b3c6d;
-        h ^= h >>> 12;
-        return (h & 0xFFFFFF) / (float) 0x1000000;
+        h += y * 0xd8163841;
+        h ^= h >>> 13;
+        h += z * 0xcb1ab31f;
+        h ^= h >>> 16;
+        h += seed * 0x9e3779b9;
+        h ^= h >>> 16;
+        h *= 0x7feb352d;
+        h ^= h >>> 15;
+        h *= 0x846ca68b;
+        h ^= h >>> 16;
+        return h;
     }
 }

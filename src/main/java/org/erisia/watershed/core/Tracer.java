@@ -410,15 +410,7 @@ public final class Tracer {
         double u = fx - x0, v = fz - z0;
         u = u * u * (3 - 2 * u);
         v = v * v * (3 - 2 * v);
-        double a = hash(x0, z0), b = hash(x0 + 1, z0), c = hash(x0, z0 + 1), d = hash(x0 + 1, z0 + 1);
-        return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
-    }
-
-    static double hash(int x, int z) {
-        long h = x * 0x9E3779B97F4A7C15L ^ z * 0xC2B2AE3D27D4EB4FL;
-        h ^= h >>> 31;
-        h *= 0xBF58476D1CE4E5B9L;
-        h ^= h >>> 29;
-        return ((h >>> 11) * 0x1.0p-53) * 2 - 1;
+        double a = Hash.hash(x0, z0, 9), b = Hash.hash(x0 + 1, z0, 9), c = Hash.hash(x0, z0 + 1, 9), d = Hash.hash(x0 + 1, z0 + 1, 9);
+        return ((a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v) * 2 - 1;
     }
 }
