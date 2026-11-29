@@ -590,7 +590,7 @@ final class PaintAll {
                 lingering.add(new long[]{j.key, j.radius, tick + linger()});
                 continue;
             }
-            if (!Watershed.painted.contains(j.key)) {
+            if (!done(j.key)) {   // (painted or failed elsewhere while we held it)
                 long p0 = System.nanoTime();
                 inPaint = true;
                 try {

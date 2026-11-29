@@ -104,6 +104,7 @@ public final class Watershed {
     }
 
     static void started(ServerStartedEvent e) {
+        paintFailures = 0;
         dir = e.getServer().getWorldPath(LevelResource.ROOT).resolve("watershed");
         Path p = dir.resolve("network.bin");
         try {
@@ -159,8 +160,23 @@ public final class Watershed {
             return true;
         } catch (RuntimeException | StackOverflowError | LinkageError ex) {
             PaintAll.recordFailure(c, ex);
+            // (something wrong everywhere, not in one chunk: auto-paint goes off for this run rather than listing every
+            // chunk round the players as failed)
+            if (++paintFailures == MAX_PAINT_FAILURES && auto) {
+                auto = false;
+                LOG.warn("Watershed: {} chunks failed to paint this run; auto-paint is off until the server restarts", paintFailures);
+            }
             return false;
         }
+    }
+
+    /** Paints failed outside paintall this server run (safePaint). */
+    static int paintFailures;
+    static final int MAX_PAINT_FAILURES = 20;
+
+    /** A tick job on one chunk that threw: logged, and the tick goes on. */
+    static void tickFailed(String what, long k, Throwable ex) {
+        LOG.error("Watershed: {} of chunk [{}, {}] failed; skipped", what, ChunkPos.getX(k), ChunkPos.getZ(k), ex);
     }
 
     /** The domain: the world border's square (centred on 0), at most 16384 blocks from it either way. */
@@ -277,9 +293,13 @@ public final class Watershed {
             long k = drainQueue.poll();
             LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
             if (c == null) continue;
-            capLakes(level, c, structureBoxes(level, c));
-            if (Lakes.active()) Lakes.loaded(c);
-            else drain(level, c);
+            try {
+                capLakes(level, c, structureBoxes(level, c));
+                if (Lakes.active()) Lakes.loaded(c);
+                else drain(level, c);
+            } catch (RuntimeException | StackOverflowError | LinkageError ex) {
+                tickFailed("the lake check", k, ex);
+            }
         }
         if (queue.isEmpty()) return;
         for (int i = 0; i < 4 && !queue.isEmpty(); i++) {

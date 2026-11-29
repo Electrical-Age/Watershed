@@ -74,6 +74,8 @@ public final class Lakes {
         stop();
         dir = d;
         hy = null;
+        frozenLakes.clear();   // (lake indices renumber with a new hydro.bin)
+        coldLakes.clear();
         Path p = d.resolve("hydro.bin");
         if (!Files.exists(p) || Weather.cells == null) return;
         try {
@@ -199,7 +201,11 @@ public final class Lakes {
             LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
             if (c != null) {
                 long t0 = System.nanoTime();
-                syncChunk(level, c, false);
+                try {
+                    syncChunk(level, c, false);
+                } catch (RuntimeException | StackOverflowError | LinkageError ex) {
+                    Watershed.tickFailed("the lake sync", k, ex);
+                }
                 sweepNanos += System.nanoTime() - t0;
                 sweeps++;
             }
