@@ -61,8 +61,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>the cell pipeline (core.Offline.run: climate, prep, routing, swallow holes, basins, classification);</li>
  *   <li>tracing every chain piece at block resolution (core.Tracer), from the block heights held to 8 above the
  *       cell's routing height (rift debris);</li>
- *   <li>world/watershed/network.bin (WSH1, as tools/hydro/export.py wrote it), with exclusion circles round the
- *       players' logout positions.</li>
+ *   <li>world/watershed/network.bin (WSH2, see write).</li>
  * </ol>
  */
 final class Compute implements Runnable {
@@ -80,17 +79,13 @@ final class Compute implements Runnable {
     final int half, minY;
     final Map<String, Climate.BiomeClimate> climateByName = new HashMap<>();
     final Map<String, Boolean> wateryByName = new HashMap<>();
-    final Set<String> ignorePlayers;
-    final double radius;
 
-    Compute(MinecraftServer server, ServerLevel level, Path dir, int half, Set<String> ignorePlayers, double radius) {
+    Compute(MinecraftServer server, ServerLevel level, Path dir, int half) {
         this.server = server;
         this.level = level;
         this.dir = dir;
         this.half = half;
         this.minY = level.getMinY();
-        this.ignorePlayers = ignorePlayers;
-        this.radius = radius;
         // the biomes' climate, from the registry (main thread): temperature, downfall, precipitation
         var ops = level.registryAccess().createSerializationContext(JsonOps.INSTANCE);
         level.registryAccess().lookupOrThrow(Registries.BIOME).listElements().forEach(h -> {
@@ -169,9 +164,8 @@ final class Compute implements Runnable {
             NetCells net = r.net();
             List<float[]> segs = trace(net, bh, n);
             phase = Phase.WRITE;
-            List<float[]> circles = logoutCircles();
             Path out = dir.resolve("network.bin");
-            write(dir.resolve("network.bin.tmp"), net, segs, circles);
+            write(dir.resolve("network.bin.tmp"), net, segs);
             Files.move(dir.resolve("network.bin.tmp"), out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             bh.close();
             Files.deleteIfExists(tmp);
@@ -491,35 +485,8 @@ final class Compute implements Runnable {
         return out;
     }
 
-    /** Logout positions in the overworld (Baughn: the exclusion is a circle round each logged-out player). */
-    List<float[]> logoutCircles() {
-        List<float[]> out = new ArrayList<>();
-        Path pd = dir.getParent().resolve("players").resolve("data");
-        if (!Files.isDirectory(pd)) pd = dir.getParent().resolve("playerdata");
-        if (!Files.isDirectory(pd)) return out;
-        try (var files = Files.list(pd)) {
-            for (Path f : (Iterable<Path>) files::iterator) {
-                String fn = f.getFileName().toString();
-                if (!fn.endsWith(".dat")) continue;
-                if (ignorePlayers.contains(fn.substring(0, fn.length() - 4))) continue;
-                try {
-                    CompoundTag t = NbtIo.readCompressed(f, NbtAccounter.unlimitedHeap());
-                    if (!t.getStringOr("Dimension", "minecraft:overworld").equals("minecraft:overworld")) continue;
-                    ListTag pos = t.getListOrEmpty("Pos");
-                    if (pos.size() < 3) continue;
-                    out.add(new float[]{(float) pos.getDoubleOr(0, 0), (float) pos.getDoubleOr(2, 0), (float) radius});
-                } catch (IOException | RuntimeException ex) {
-                    Watershed.LOG.warn("Watershed: player data {}", f, ex);
-                }
-            }
-        } catch (IOException ex) {
-            Watershed.LOG.warn("Watershed: player data", ex);
-        }
-        return out;
-    }
-
     /** network.bin, WSH2: WSH1 (tools/hydro/export.py's format) with 8 floats a segment (core.Profile: + bed level, ground). */
-    void write(Path p, NetCells net, List<float[]> segs, List<float[]> circles) throws IOException {
+    void write(Path p, NetCells net, List<float[]> segs) throws IOException {
         try (DataOutputStream o = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(p), 1 << 20))) {
             ByteBuffer b = ByteBuffer.allocate(1 << 16).order(ByteOrder.LITTLE_ENDIAN);
             b.put("WSH2".getBytes()).putInt(half).putInt(Cells.CELL);
@@ -538,11 +505,7 @@ final class Compute implements Runnable {
                 b.putInt((int) (net.lakeKeys[i] >> 32)).putInt((int) net.lakeKeys[i]).putFloat(net.lakeLevels[i]);
             }
             if (b.remaining() < 4) flush(o, b);
-            b.putInt(circles.size());
-            for (float[] c : circles) {
-                if (b.remaining() < 12) flush(o, b);
-                b.putFloat(c[0]).putFloat(c[1]).putFloat(c[2]);
-            }
+            b.putInt(0);   // (no circles: Network.load)
             if (b.remaining() < 4) flush(o, b);
             b.putInt(net.marshKeys.length);
             for (long k : net.marshKeys) {

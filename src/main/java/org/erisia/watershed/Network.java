@@ -16,7 +16,7 @@ import java.util.Map;
 
 /**
  * The river network as Compute writes it (WSH2; WSH1 from tools/hydro/export.py still loads): channel segments, lake cells with their
- * level, exclusion circles; indexed by chunk.
+ * level; indexed by chunk.
  */
 public final class Network {
     /** A channel segment; y is its bed level and g the ground's top there at compute time (WSH2; NaN from a WSH1 file). */
@@ -30,9 +30,6 @@ public final class Network {
         }
     }
 
-    public record Circle(float x, float z, float r) {
-    }
-
     public final int half, cell;
     /** Segments packed (STRIDE floats each: x1 z1 x2 z2 w q y g), and a chunk index into them: sorted chunk keys, offsets, segment numbers (a map of
      *  lists of records cost ~100 MB at 700k segments). */
@@ -44,7 +41,6 @@ public final class Network {
     /** Wetland cells (small or shallow undrained basins), sorted keys. */
     long[] marshKeys = new long[0];
     float[] lakeLevels = new float[0];
-    public final List<Circle> exclusions = new ArrayList<>();
     public int segmentCount;
     static final int STRIDE = 8;
 
@@ -115,48 +111,15 @@ public final class Network {
             n.lakeKeys[i] = keys[order[i]];
             n.lakeLevels[i] = lv[order[i]];
         }
-        int ne = b.getInt();
-        for (int i = 0; i < ne; i++) n.exclusions.add(new Circle(b.getFloat(), b.getFloat(), b.getFloat()));
+        int nc = b.getInt();   // (circles round logout spots, x z r, in files from before 2026-12-30: skipped)
+        b.position(b.position() + 12 * nc);
         if (b.remaining() >= 4) {
             int nm = b.getInt();
             n.marshKeys = new long[nm];
             for (int i = 0; i < nm; i++) n.marshKeys[i] = NetCells.key(b.getInt(), b.getInt());
             java.util.Arrays.sort(n.marshKeys);
         }
-        n.joinLakes();
         return n;
-    }
-
-    /** Each lake cell's lake: the index of one cell of it (side-by-side cells with the same level are one lake). */
-    int[] lakeOf = new int[0];
-
-    void joinLakes() {
-        int n = lakeKeys.length;
-        lakeOf = new int[n];
-        for (int i = 0; i < n; i++) lakeOf[i] = i;
-        for (int i = 0; i < n; i++) {
-            int cx = (int) (lakeKeys[i] >> 32), cz = (int) lakeKeys[i];
-            for (long k : new long[]{NetCells.key(cx + 1, cz), NetCells.key(cx, cz + 1)}) {
-                int j = java.util.Arrays.binarySearch(lakeKeys, k);
-                if (j >= 0 && lakeLevels[j] == lakeLevels[i]) {
-                    int a = root(i), c = root(j);
-                    if (a != c) lakeOf[Math.max(a, c)] = Math.min(a, c);
-                }
-            }
-        }
-        for (int i = 0; i < n; i++) lakeOf[i] = root(i);
-    }
-
-    private int root(int i) {
-        while (lakeOf[i] != i) i = lakeOf[i] = lakeOf[lakeOf[i]];
-        return i;
-    }
-
-    /** The lake over block column (x, z): the key of its root cell (stable across loads of the same network), or 0 if none. */
-    public long lakeAt(int x, int z) {
-        int cx = Math.floorDiv(x + half, cell), cz = Math.floorDiv(z + half, cell);
-        int i = java.util.Arrays.binarySearch(lakeKeys, NetCells.key(cx, cz));
-        return i < 0 ? 0 : lakeKeys[lakeOf[i]] | 1L << 62;   // (bit 62: never 0)
     }
 
     /** The segments touching chunk (cx, cz). */
@@ -181,10 +144,5 @@ public final class Network {
     public boolean marsh(int x, int z) {
         int cx = Math.floorDiv(x + half, cell), cz = Math.floorDiv(z + half, cell);
         return java.util.Arrays.binarySearch(marshKeys, NetCells.key(cx, cz)) >= 0;
-    }
-
-    public boolean excluded(double x, double z) {
-        for (Circle c : exclusions) if ((x - c.x()) * (x - c.x()) + (z - c.z()) * (z - c.z()) <= c.r() * c.r()) return true;
-        return false;
     }
 }

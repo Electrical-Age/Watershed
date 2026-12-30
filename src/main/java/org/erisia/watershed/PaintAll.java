@@ -609,8 +609,8 @@ final class PaintAll {
                 paintMaxNs = Math.max(paintMaxNs, dt);
                 if (dt > 100_000_000L) {
                     long[] ph = Watershed.paintPhases;
-                    Watershed.LOG.info("Watershed paintall: chunk {} took {} ms to paint (structures {}, lake caps {}, columns {}, lakes {}, the rest {} ms)",
-                        c.getPos(), dt / 1_000_000, ph[0] / 1_000_000, ph[1] / 1_000_000, ph[2] / 1_000_000, ph[3] / 1_000_000, ph[4] / 1_000_000);
+                    Watershed.LOG.info("Watershed paintall: chunk {} took {} ms to paint (structures {}, columns {}, lakes {}, the rest {} ms)",
+                        c.getPos(), dt / 1_000_000, ph[0] / 1_000_000, ph[1] / 1_000_000, ph[2] / 1_000_000, ph[3] / 1_000_000);
                 }
                 paintedRun++;
                 remaining--;
@@ -706,13 +706,6 @@ final class PaintAll {
         } catch (IOException e2) {
             Watershed.LOG.warn("Watershed: paintall-failed.txt", e2);
         }
-    }
-
-    /** A structure start paintall loaded and holds (Watershed.loadedStructureBoxes). */
-    static boolean startLoaded(long k) {
-        if (startState.get(k) != LOADING) return false;
-        CompletableFuture<?> f = startLoads.get(k);
-        return f != null && f.isDone() && !f.isCompletedExceptionally();
     }
 
     static void finish(ServerLevel level) {

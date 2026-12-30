@@ -34,8 +34,8 @@ import java.util.Set;
 /**
  * Watershed, prototype (notes/hydro/PLAN.md, Baughn's challenge 2026-10-21): paints the precomputed river network
  * (world/watershed/network.bin from tools/hydro) into the overworld with vanilla water, to judge the layout in the
- * lab: a bed one block deep along each channel at its width (2.5 sqrt(Q)), lakes filled to their spill level; nothing
- * inside the exclusion circles. /watershed auto on|off paints chunks as they load (a few per tick); /watershed paint R
+ * lab: a bed one block deep along each channel at its width (2.5 sqrt(Q)), lakes filled to their spill level.
+ * /watershed auto on|off paints chunks as they load (a few per tick); /watershed paint R
  * paints the loaded chunks within R chunks of the caller. Painted chunks are remembered (world/watershed/painted.txt).
  * /watershed paintall start [N] | pause | stop | status | memory H R S (op level 3) paints every chunk already
  * generated (on disk), N per tick (default 2, at most 8), without generating any, backing off while the server is slow; it resumes by itself after a restart
@@ -49,21 +49,9 @@ public final class Watershed {
     static Network network;
     static final Set<Long> painted = new HashSet<>();
     static final ArrayDeque<Long> queue = new ArrayDeque<>();
-    /**
-     * Lakes lowered so they don't drown a structure in their basin (Baughn: a village in a valley stood among sheer water
-     * walls, its columns kept dry and the rest filled): lake (Network.lakeAt) -> the highest water block. Saved in
-     * world/watershed/lake-caps.txt.
-     */
-    static final java.util.Map<Long, Integer> caps = new java.util.HashMap<>();
     static boolean auto;
     static Path dir;
     static Compute compute;
-    /** How far a structure or exclusion circle may lower a lake (blocks); deeper in its basin it is left dry. */
-    static final int MAX_CAP_DROP = 2;
-
-    /** Exclusion radius round each logout position (blocks). */
-    static final double RADIUS = 96;
-
     public Watershed(IEventBus modBus, net.neoforged.fml.ModContainer container) {
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.LOCAL, Config.SPEC);
         Registry.register(modBus);
@@ -72,19 +60,15 @@ public final class Watershed {
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, PaintAll::chunkLoaded);
-        NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::trackLoad);
-        NeoForge.EVENT_BUS.addListener(ChunkEvent.Unload.class, Watershed::trackUnload);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, Watershed::tick);
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> Weather.tick(e.getServer()));
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> PaintAll.tick(e.getServer()));
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.server.ServerStoppingEvent.class, e -> {
             Lakes.stop();
             PaintAll.stopping();
-            loadedChunks.clear();
         });
         modBus.addListener(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent.class, e ->
             e.registrar("2").optional().playToClient(Weather.Feed.TYPE, Weather.Feed.CODEC, (p, ctx) -> WeatherHooks.feedSink.accept(p)));
-        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, Watershed::loggedOut);
         // EA's wind turbine and wind sensor read the wind here (Baughn): the speed (m/s) in the overworld, NaN elsewhere
         modBus.addListener(net.neoforged.fml.event.lifecycle.InterModEnqueueEvent.class, e -> {
             java.util.function.ToDoubleBiFunction<Level, net.minecraft.core.BlockPos> wind = (lvl, pos) -> {
@@ -110,9 +94,7 @@ public final class Watershed {
         try {
             if (Files.exists(p)) {
                 network = Network.load(p);
-                LOG.info("Watershed: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakeKeys.length,
-                    network.exclusions.size());
-                loadExtraExclusions();
+                LOG.info("Watershed: {} segments, {} lake cells", network.segmentCount, network.lakeKeys.length);
                 Weather.load(dir, e.getServer().overworld().getSeed());
                 Lakes.load(dir, e.getServer().overworld().getSeed());
             } else {
@@ -122,9 +104,6 @@ public final class Watershed {
             }
             // (a line torn by a hard kill, or garbage, is skipped with a warning rather than losing the rest of the start)
             readLines(dir.resolve("painted.txt"), f -> painted.add(Long.parseLong(f[0])));
-            readLines(dir.resolve("lake-caps.txt"), f -> {
-                if (f.length == 2) caps.merge(Long.parseLong(f[0]), Integer.parseInt(f[1]), Math::min);
-            });
             Path a = dir.resolve("auto");
             auto = Files.exists(a);
         } catch (IOException | RuntimeException ex) {
@@ -200,15 +179,8 @@ public final class Watershed {
 
     static boolean startCompute(net.minecraft.server.MinecraftServer server) {
         if (compute != null && compute.phase != Compute.Phase.DONE && compute.phase != Compute.Phase.FAILED) return false;
-        Set<String> ignore = new HashSet<>();
-        try {
-            Path ig = dir.resolve("ignore-players.txt");
-            if (Files.exists(ig)) for (String l : Files.readAllLines(ig)) if (!l.isBlank()) ignore.add(l.trim());
-        } catch (IOException ex) {
-            LOG.warn("Watershed: ignore-players.txt", ex);
-        }
         Config.apply();
-        compute = new Compute(server, server.overworld(), dir, domainHalf(server), ignore, RADIUS);
+        compute = new Compute(server, server.overworld(), dir, domainHalf(server));
         Thread t = new Thread(compute, "Watershed-compute");
         t.setDaemon(true);
         t.setPriority(Thread.MIN_PRIORITY);
@@ -221,43 +193,11 @@ public final class Watershed {
     static void computed(Path p) {
         try {
             network = Network.load(p);
-            loadExtraExclusions();
             Weather.load(dir, compute != null ? compute.level.getSeed() : 0);
             Lakes.load(dir, compute != null ? compute.level.getSeed() : 0);
-            LOG.info("Watershed: computed network: {} segments, {} lake cells, {} exclusion circles", network.segmentCount, network.lakeKeys.length,
-                network.exclusions.size());
+            LOG.info("Watershed: computed network: {} segments, {} lake cells", network.segmentCount, network.lakeKeys.length);
         } catch (IOException | RuntimeException ex) {
             LOG.error("Watershed: could not load the computed {}", p, ex);
-        }
-    }
-
-    /** Circles added as players log out after the network was made (world/watershed/exclusions.txt: x z r). */
-    static void loadExtraExclusions() {
-        Path p = dir.resolve("exclusions.txt");
-        if (network == null || !Files.exists(p)) return;
-        try {
-            for (String l : Files.readAllLines(p)) {
-                String[] s = l.trim().split("\\s+");
-                if (s.length >= 3) network.exclusions.add(new Network.Circle(Float.parseFloat(s[0]), Float.parseFloat(s[1]), Float.parseFloat(s[2])));
-            }
-        } catch (IOException | RuntimeException ex) {
-            LOG.warn("Watershed: exclusions.txt", ex);
-        }
-    }
-
-    /** A player logging out in the overworld adds an exclusion circle there (Baughn: log off in your base). */
-    static void loggedOut(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent e) {
-        if (network == null || dir == null || !(e.getEntity().level() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
-        try {
-            Path ig = dir.resolve("ignore-players.txt");
-            if (Files.exists(ig) && Files.readAllLines(ig).stream().anyMatch(l -> l.trim().equals(e.getEntity().getStringUUID()))) return;
-            double x = e.getEntity().getX(), z = e.getEntity().getZ();
-            if (network.excluded(x, z) && network.exclusions.stream().anyMatch(c -> Math.hypot(c.x() - x, c.z() - z) < RADIUS / 4)) return;
-            network.exclusions.add(new Network.Circle((float) x, (float) z, (float) RADIUS));
-            Files.writeString(dir.resolve("exclusions.txt"), (float) x + " " + (float) z + " " + (float) RADIUS + "\n",
-                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-        } catch (IOException ex) {
-            LOG.warn("Watershed: exclusions.txt", ex);
         }
     }
 
@@ -270,7 +210,7 @@ public final class Watershed {
         if (!painted.contains(k)) {
             if (!PaintAll.failedKeys.contains(k)) queue.add(k);
         }
-        else drainQueue.add(k);
+        else if (e.getChunk() instanceof LevelChunk c) Lakes.loaded(c);
     }
 
     static void tick(ServerTickEvent.Post e) {
@@ -289,18 +229,6 @@ public final class Watershed {
                             if (!PaintAll.done(k) && !queue.contains(k) && loaded(level, pcx + dx, pcz + dz)) queue.add(k);
                         }
             }
-        while (!drainQueue.isEmpty()) {
-            long k = drainQueue.poll();
-            LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
-            if (c == null) continue;
-            try {
-                capLakes(level, c, structureBoxes(level, c));
-                if (Lakes.active()) Lakes.loaded(c);
-                else drain(level, c);
-            } catch (RuntimeException | StackOverflowError | LinkageError ex) {
-                tickFailed("the lake check", k, ex);
-            }
-        }
         if (queue.isEmpty()) return;
         for (int i = 0; i < 4 && !queue.isEmpty(); i++) {
             long k = queue.poll();
@@ -381,7 +309,7 @@ public final class Watershed {
                 int hm = ch.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15), top = ground(level, x, z, hm);
                 BlockState g = level.getBlockState(new BlockPos(x, top, z));
                 StringBuilder sb = new StringBuilder("(" + x + "," + z + ") hm " + hm + " ground " + top + " " + g + " full "
-                    + g.isCollisionShapeFullBlock(level, new BlockPos(x, top, z)) + "; excluded " + network.excluded(x + 0.5, z + 0.5)
+                    + g.isCollisionShapeFullBlock(level, new BlockPos(x, top, z))
                     + "; lake " + network.lakeLevel(x, z) + "; marsh " + network.marsh(x, z) + "; painted " + painted.contains(ch.getPos().pack())
                     + "; biome " + level.getBiome(new BlockPos(x, top + 1, z)).unwrapKey().map(k -> k.identifier().toString()).orElse("?") + " frozen " + frozen(level, x, top + 1, z));
                 for (var st : level.structureManager().startsForStructure(ch.getPos().x(), ch.getPos().z(), s0 -> true)) {
@@ -608,127 +536,10 @@ public final class Watershed {
         if (!level.getBlockState(above).isAir() && clearable(level.getBlockState(above))) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);
     }
 
-    /**
-     * A lake over a structure's (or an exclusion circle's) ground drops to that ground, here and in every loaded chunk already painted (Baughn: a
-     * valley village stood among sheer water walls). Runs as a chunk is painted, and again whenever a painted chunk loads.
-     */
-    static void capLakes(ServerLevel level, LevelChunk c, List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes) {
-        int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
-        boolean lowered = false;
-        for (int x = x0; x < x0 + 16; x++)
-            for (int z = z0; z < z0 + 16; z++) {
-                int hl = Lakes.lakeAt(x, z);
-                long lake = Lakes.active() ? (hl < 0 ? 0 : Lakes.id(hl)) : network.lakeAt(x, z);
-                if (lake == 0) continue;
-                int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
-                // (an exclusion circle, round a base or a logout spot, too: Baughn saw a wall at one's edge)
-                int wt = Lakes.active() ? Lakes.waterTop(hl) : waterTop(lake, network.lakeLevel(x, z));
-                // (exclusion circles only: structures drown, Baughn 2026-10-24)
-                if (!network.excluded(x + 0.5, z + 0.5) || wt <= top) continue;
-                // (already under water there, as generated: an ocean ruin or shipwreck in a sea-level lake. Capping the
-                // lake at its floor drained a whole bay 16 blocks down, Baughn at (2130, -1784))
-                if (level.getBlockState(new BlockPos(x, top + 1, z)).is(Blocks.WATER)) continue;
-                // (a base at the shore lowers the lake a block or two; deeper in its basin it is left dry instead of the
-                // lake going: Baughn saw a 140k m² lake vanish 16 blocks down, a second after he arrived)
-                int natural = Lakes.active() ? Lakes.top[hl] : (int) Math.floor(network.lakeLevel(x, z));
-                if (natural - top > MAX_CAP_DROP) continue;
-                caps.put(lake, top);
-                lowered = true;
-                try {
-                    Files.createDirectories(dir);
-                    Files.writeString(dir.resolve("lake-caps.txt"), lake + " " + top + "\n", java.nio.file.StandardOpenOption.CREATE,
-                        java.nio.file.StandardOpenOption.APPEND);
-                } catch (IOException ex) {
-                    LOG.warn("Watershed: lake-caps.txt", ex);
-                }
-            }
-        // (the loaded painted chunks only, from the index of loaded chunks: walking all of painted, a million keys, took
-        // tens of ms)
-        if (lowered && Lakes.active()) {
-            for (long k : loadedChunks.toLongArray())
-                if (k != c.getPos().pack() && painted.contains(k) && loaded(level, ChunkPos.getX(k), ChunkPos.getZ(k)))
-                    Lakes.loaded(level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k)));
-        } else if (lowered)
-            for (long k : loadedChunks.toLongArray()) {
-                if (!painted.contains(k)) continue;
-                LevelChunk o = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
-                if (o != null && o != c) drain(level, o, PaintAll.inPaint);
-            }
-    }
-
-    /**
-     * The overworld chunks loaded now (ChunkEvent.Load / Unload): capLakes' walk, which tests painted itself (so the
-     * chunks loaded before started() read painted.txt are in it too). Cleared when the server stops.
-     */
-    static final it.unimi.dsi.fastutil.longs.LongOpenHashSet loadedChunks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
-
-    static void trackLoad(ChunkEvent.Load e) {
-        if (e.getLevel() instanceof ServerLevel sl && sl.dimension() == Level.OVERWORLD) loadedChunks.add(e.getChunk().getPos().pack());
-    }
-
-    static void trackUnload(ChunkEvent.Unload e) {
-        if (e.getLevel() instanceof ServerLevel sl && sl.dimension() == Level.OVERWORLD) loadedChunks.remove(e.getChunk().getPos().pack());
-    }
-
     static List<net.minecraft.world.level.levelgen.structure.BoundingBox> structureBoxes(ServerLevel level, LevelChunk c) {
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
         for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
         return boxes;
-    }
-
-    /** structureBoxes from the starts loaded now only (an unloaded start is left out). */
-    static List<net.minecraft.world.level.levelgen.structure.BoundingBox> loadedStructureBoxes(ServerLevel level, LevelChunk c) {
-        List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
-        for (var e : c.getAllReferences().entrySet())
-            for (long k : e.getValue()) {
-                // (a full chunk loaded now, or a start paintall loaded and holds: anything else could be loaded, or
-                // generated, by the lookup even without asking it to load, where some ticket covers its chunk)
-                if (!loaded(level, ChunkPos.getX(k), ChunkPos.getZ(k)) && !PaintAll.startLoaded(k)) continue;
-                var start = level.getChunkSource().getChunk(ChunkPos.getX(k), ChunkPos.getZ(k), net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS, false);
-                if (start == null) continue;
-                var st = level.structureManager().getStartForStructure(e.getKey(), start);
-                if (st != null && st.isValid()) boxes.addAll(keepDry(st));
-            }
-        return boxes;
-    }
-
-    static final ArrayDeque<Long> drainQueue = new ArrayDeque<>();
-
-    /** The highest water block of a lake at level lv, lowered or not. */
-    static int waterTop(long lake, float lv) {
-        int to = (int) Math.floor(lv);
-        Integer cap = caps.get(lake);
-        return cap == null ? to : Math.min(to, cap);
-    }
-
-    /** A painted chunk's lake water above its lake's (new) cap goes (sources only: what the painter put there). */
-    static void drain(ServerLevel level, LevelChunk c) {
-        drain(level, c, false);
-    }
-
-    /** loadedStarts: only the structure starts loaded now count (paintall: a lookup of another would load it on the spot,
-     *  or generate it). */
-    static void drain(ServerLevel level, LevelChunk c, boolean loadedStarts) {
-        int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ(), n = 0;
-        List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = null;
-        for (int x = x0; x < x0 + 16; x++)
-            for (int z = z0; z < z0 + 16; z++) {
-                long lake = network.lakeAt(x, z);
-                Integer cap = lake == 0 ? null : caps.get(lake);
-                if (cap == null || network.excluded(x + 0.5, z + 0.5)) continue;   // (never painted: a base's own water stays)
-                if (boxes == null) boxes = loadedStarts ? loadedStructureBoxes(level, c) : structureBoxes(level, c);
-                int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
-                if (inStructure(boxes, x, top, z)) continue;   // (nor a structure's: its well stays)
-                int to = (int) Math.floor(network.lakeLevel(x, z));
-                for (int y = to; y > cap; y--) {
-                    BlockPos p = new BlockPos(x, y, z);
-                    if (level.getBlockState(p).is(Blocks.WATER) && level.getFluidState(p).isSource()) {
-                        level.setBlock(p, Blocks.AIR.defaultBlockState(), 2 | 16);
-                        n++;
-                    }
-                }
-            }
-        if (n > 0) c.markUnsaved();
     }
 
     /** A painted chunk's stream beds in ice or snow biomes (painted before Baughn ruled them out) back to their ground. */
@@ -788,14 +599,13 @@ public final class Watershed {
     /**
      * Plants left hanging after the painting (Baughn: floating tall grass and peonies: a bed or a lake took the ground or
      * the lower half of a tall plant, flags 2 | 16 send no updates): near each column's ground, a plant that can't stay
-     * goes (not inside the exclusion circles). Returns the blocks removed.
+     * goes. Returns the blocks removed.
      */
     static int unfloat(ServerLevel level, LevelChunk c) {
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ(), n = 0;
         BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
-                if (network.excluded(x + 0.5, z + 0.5)) continue;
                 // (the heightmap stops under a stream bed, which has no collision: a tall plant's top can stand 5 above)
                 int top = c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15);
                 for (int y = top - 3, end = top + 4; y <= end; y++) {
@@ -810,12 +620,12 @@ public final class Watershed {
         return n;
     }
 
-    /** The last paint's phases (ns): structures, lake caps, columns, lakes' sync, the rest (PaintAll logs slow paints). */
-    static final long[] paintPhases = new long[5];
+    /** The last paint's phases (ns): structures, columns, lakes' sync, the rest (PaintAll logs slow paints). */
+    static final long[] paintPhases = new long[4];
 
     /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
     static void paint(ServerLevel level, LevelChunk c) {
-        long t0 = System.nanoTime(), t1, t2, t3, t4;
+        long t0 = System.nanoTime(), t1, t2, t3;
         painted.add(c.getPos().pack());
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         BlockState water = Blocks.WATER.defaultBlockState();
@@ -825,11 +635,8 @@ public final class Watershed {
         for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
         int changed = 0, skipped = 0;
         t1 = System.nanoTime();
-        capLakes(level, c, boxes);
-        t2 = System.nanoTime();
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
-                if (network.excluded(x + 0.5, z + 0.5)) continue;
                 int top = ground(level, x, z, c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15));
                 // into a structure's piece (the routing bends round them where it can) only through natural ground (Baughn:
                 // "only where the painting is through natural materials"); elsewhere the stream goes underground there
@@ -843,9 +650,8 @@ public final class Watershed {
                 boolean cold = frozen(level, x, top + 1, z);
                 if (Lakes.active() && Lakes.lakeAt(x, z) >= 0) continue;   // (the lakes' own: Lakes.syncChunk, below)
                 float lv = network.lakeLevel(x, z);
-                if (!Float.isNaN(lv) && waterTop(network.lakeAt(x, z), lv) <= top && (int) Math.floor(lv) > top) continue;   // (a lowered lake's dry bed)
                 if (!Float.isNaN(lv) && (int) Math.floor(lv) > top && !cold) {   // (a dry shore column: the inflowing brook's bed goes on)
-                    int to = waterTop(network.lakeAt(x, z), lv);
+                    int to = (int) Math.floor(lv);
                     for (int y = top + 1; y <= to; y++) {
                         BlockPos p = new BlockPos(x, y, z);
                         if (clearable(level.getBlockState(p))) {
@@ -887,9 +693,9 @@ public final class Watershed {
             }
         if (changed > 0) c.markUnsaved();
         if (skipped > 0) LOG.debug("Watershed: chunk {}: {} stream columns left alone (the ground changed since the compute)", c.getPos(), skipped);
-        t3 = System.nanoTime();
+        t2 = System.nanoTime();
         if (Lakes.active()) Lakes.syncChunk(level, c);
-        t4 = System.nanoTime();
+        t3 = System.nanoTime();
         if (changed > 0 || Lakes.active()) unfloat(level, c);
         try {
             Files.createDirectories(dir);
@@ -898,11 +704,10 @@ public final class Watershed {
         } catch (IOException ex) {
             LOG.warn("Watershed: painted.txt", ex);
         }
-        long t5 = System.nanoTime();
+        long t4 = System.nanoTime();
         paintPhases[0] = t1 - t0;
         paintPhases[1] = t2 - t1;
         paintPhases[2] = t3 - t2;
         paintPhases[3] = t4 - t3;
-        paintPhases[4] = t5 - t4;
     }
 }

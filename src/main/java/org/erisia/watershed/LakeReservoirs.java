@@ -133,7 +133,7 @@ final class LakeReservoirs {
             int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
             for (int x = x0; x < x0 + 16; x++)
                 for (int z = z0; z < z0 + 16; z++) {
-                    if (Lakes.lakeAt(x, z) != lake || Watershed.network.excluded(x + 0.5, z + 0.5)) continue;
+                    if (Lakes.lakeAt(x, z) != lake) continue;
                     boolean drown = Watershed.inStructure(boxes, x, ceil, z);
                     int y = ceil;
                     for (; y > floor; y--) {

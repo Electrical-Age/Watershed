@@ -75,6 +75,7 @@ dependencies {
     testImplementation files(elnJar)
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.3'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testRuntimeOnly 'it.unimi.dsi:fastutil:8.5.18'   // (Minecraft's: NetworkTest loads a network.bin)
 }
 def copyEln = tasks.register('copyElnToRun', Copy) {
     from elnJar

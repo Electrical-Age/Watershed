@@ -179,17 +179,6 @@ public final class Lakes {
         return h.lakeAtCell(Math.floorDiv(x + h.half, Cells.CELL), Math.floorDiv(z + h.half, Cells.CELL));
     }
 
-    /** The water top (highest water block) lake L's columns are brought to, capped (structures, exclusions). */
-    static int waterTop(int lake) {
-        Integer cap = Watershed.caps.get(id(lake));
-        return cap == null ? top[lake] : Math.min(top[lake], cap);
-    }
-
-    /** The lake's id for caps (lake-caps.txt): stable per hydro.bin. */
-    static long id(int lake) {
-        return lake | 1L << 61;
-    }
-
     /** Once a second: advance the lakes near players on the worker; then bring changed tops into the world. */
     static void tick(MinecraftServer server) {
         if (hy == null) return;
@@ -460,7 +449,7 @@ public final class Lakes {
     static final int LEAF_REACH = 7;
 
     /** Each lake column in the chunk to its lake's top: water above it out (and water plants and ice), air below it
-     *  down to the bed filled; nothing else touched. Excluded columns are left alone; structures drown. */
+     *  down to the bed filled; nothing else touched; structures drown. */
     static void syncChunk(ServerLevel level, LevelChunk c) {
         syncChunk(level, c, true);
     }
@@ -479,9 +468,9 @@ public final class Lakes {
         for (int x = x0; x < x0 + 16; x++)
             for (int z = z0; z < z0 + 16; z++) {
                 int l = lakeAt(x, z);
-                if (l < 0 || Watershed.network.excluded(x + 0.5, z + 0.5)) continue;
+                if (l < 0) continue;
                 Hydro.Lake lk = hy.lakes[l];
-                int t = waterTop(l), ceil = (int) Math.floor(lk.spill()) + 1, bed = (int) Math.floor(lk.bed()) - 2;
+                int t = top[l], ceil = (int) Math.floor(lk.spill()) + 1, bed = (int) Math.floor(lk.bed()) - 2;
                 // structures in a lake drown (Baughn 2026-10-24: rather drowned versions of themselves than holes in the
                 // lake): when the lake is painted, the air in them fills too, down to the lake's bed
                 boolean drown = paint && Watershed.inStructure(boxes, x, t, z);
@@ -586,7 +575,7 @@ public final class Lakes {
             cost += " EA " + LakeReservoirs.res[l] + "; " + mods.eln.reservoir.Reservoirs.debug() + ".";
         return String.format("Lake %d: stage %.2f (top %d, applied %d), bed %.1f, spill %.1f, equilibrium %.2f; storage %.0f of %.0f m³ (%.0f%%); "
                 + "area %.0f m²; mean inflow %.4f m³/s (local %.4f), evaporation %.5f m³/s now; drains to %s; epoch %s (now %d)",
-            l, s, topOf(s, lk.spill()), waterTop(l), lk.bed(), lk.spill(), hy.eqStage[l], v, vs, 100 * v / Math.max(1, vs), lk.areaAt(s),
+            l, s, topOf(s, lk.spill()), top[l], lk.bed(), lk.spill(), hy.eqStage[l], v, vs, 100 * v / Math.max(1, vs), lk.areaAt(s),
             hy.meanIn[l], lk.qLocal(), lk.evaporation(s), lk.down() < 0 ? "the sea" : "lake " + lk.down(),
             sim.epoch[l] == Long.MIN_VALUE ? "never run" : String.valueOf(sim.epoch[l]), epochNow(level)) + cost;
     }
