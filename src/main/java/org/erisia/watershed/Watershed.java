@@ -52,6 +52,7 @@ public final class Watershed {
     static boolean auto;
     static Path dir;
     static Compute compute;
+
     public Watershed(IEventBus modBus, net.neoforged.fml.ModContainer container) {
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.LOCAL, Config.SPEC);
         Registry.register(modBus);
@@ -204,8 +205,7 @@ public final class Watershed {
     static void chunkLoaded(ChunkEvent.Load e) {
         if (!auto || network == null || !(e.getLevel() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
         long k = e.getChunk().getPos().pack();
-        // (loaded by /watershed paintall, which paints it in its own time; a painted one is only passing through, and its
-        // lake check, with its blocking structure lookup, waits for the next time it loads)
+        // (loaded by /watershed paintall, which paints it in its own time)
         if (PaintAll.holds(k)) return;
         if (!painted.contains(k)) {
             if (!PaintAll.failedKeys.contains(k)) queue.add(k);
