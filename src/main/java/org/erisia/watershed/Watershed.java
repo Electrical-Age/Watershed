@@ -204,6 +204,8 @@ public final class Watershed {
 
     static void chunkLoaded(ChunkEvent.Load e) {
         if (!auto || network == null || !(e.getLevel() instanceof ServerLevel sl) || sl.dimension() != Level.OVERWORLD) return;
+        // (where a trailer's load is kept: no land)
+        if (dev.ryanhcode.sable.companion.SableCompanion.INSTANCE.isInPlotGrid(sl, e.getChunk().getPos())) return;
         long k = e.getChunk().getPos().pack();
         // (loaded by /watershed paintall, which paints it in its own time)
         if (PaintAll.holds(k)) return;
