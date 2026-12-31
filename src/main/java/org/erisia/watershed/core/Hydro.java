@@ -121,9 +121,11 @@ public final class Hydro {
      * for weeks of game time (Baughn wants a dry spell to show over several game days): sized so a lake would drain
      * most of its spill volume in SEEP_DAYS game days of no inflow, but at most half its surplus over evaporation, so
      * lakes that are full under the mean climate stay full.
+     * 12 days (4 hours of play), Baughn 1588307789946556488: with 3, half of Incognito's lakes stood under half full half of
+     * the time, as it rains on a lake's land only a tenth of the time.
      */
     public final double[] seep;
-    public static final double SEEP_DAYS = 3;
+    public static final double SEEP_DAYS = 12;
 
     Hydro(int half, Lake[] lakes, long[] cellKeys, int[] cellLake) {
         this.half = half;
