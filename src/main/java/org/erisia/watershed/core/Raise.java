@@ -14,8 +14,9 @@ public final class Raise {
     /** A lake may stand this much higher than on the real ground (the median of Prep moves a rim a little). */
     static final float TOLERANCE = 0.5f;
     static final int ROUNDS = 8;
-    /** Dry cells between a lake and a patch at it (its shallows and rim aren't in its basin). */
-    static final int RIM = 2;
+    /** Dry cells between a lake and a patch at it (its shallows and rim aren't in its basin); more where that finds none
+     *  (a drained lake's shallows are dry too). */
+    static final int RIM = 2, WIDE_RIM = 6;
 
     /** The cells left raised, the cells put back, the lakes still changed when the rounds ran out; pass: the routing with
      *  the cells as they are now. */
@@ -56,14 +57,19 @@ public final class Raise {
             // (lost: gone, or what is left of it stands lower or is less than half of it)
             for (int id = 1; id <= real.count; id++)
                 if (real.lake(id) && (lost[id] = top[id] < level[id] - TOLERANCE || cells[id] * 2 < real.size[id])) lakes++;
-            int took = lakes == 0 || round == ROUNDS ? 0 : takeBack(c, hit, by, f, i -> wrong[now.label[i]] || lost[real.label[i]]);
+            int took = 0;
+            if (lakes > 0 && round < ROUNDS) {
+                IntPredicate changed = i -> wrong[now.label[i]] || lost[real.label[i]];
+                took = takeBack(c, hit, by, f, changed, RIM);
+                if (took == 0) took = takeBack(c, hit, by, f, changed, WIDE_RIM);
+            }
             if (took == 0) return new Result(raised - back, back, lakes, f);
             back += took;
         }
     }
 
     /** The raised patches in or at the changed lakes back to their real height. */
-    private static int takeBack(Cells c, boolean[] hit, int by, Offline.Pass f, IntPredicate changed) {
+    private static int takeBack(Cells c, boolean[] hit, int by, Offline.Pass f, IntPredicate changed, int rim) {
         int n = c.n, nn = n * n, took = 0;
         byte[] dry = new byte[nn];   // 0: not reached; 1 + the dry cells since the changed lake
         int[] q = new int[1024];
@@ -91,7 +97,7 @@ public final class Raise {
                     if (dry[j] != 0 || patch && !hit[j]) continue;
                     // (its shallows at the same count; other puddles don't start it anew: on a dead-level plain it ran on for ever)
                     int d = hit[j] || f.routing().filled[j] > f.prep().height[j] ? dry[i] : dry[i] + 1;
-                    if (d > 1 + RIM) continue;
+                    if (d > 1 + rim) continue;
                     if (tail == q.length) q = Arrays.copyOf(q, tail * 2);
                     dry[j] = (byte) d;
                     q[tail++] = j;
