@@ -112,7 +112,9 @@ final class Ruins {
     /** The highest block of water over the column in the lake's mean state, or MIN_VALUE: no lake there. */
     static int water(ServerLevel level, int x, int z) {
         int l = Lakes.lakeAt(x, z);
-        return l < 0 || Lakes.frozen(level, l) ? Integer.MIN_VALUE : Lakes.topOf(Lakes.hy.eqStage[l], Lakes.hy.lakes[l].spill());
+        return l < 0 || Lakes.frozen(level, l) ? Integer.MIN_VALUE :
+            // (never over the spill's block, however high the mean state stands over it: the reservoir ends there)
+            Math.min(Lakes.topOf(Lakes.hy.eqStage[l], Lakes.hy.lakes[l].spill()), (int) Math.floor(Lakes.hy.lakes[l].spill()));
     }
 
     static void load(Path dir) throws IOException {
