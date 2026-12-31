@@ -17,7 +17,7 @@ public final class RuinShape {
         double u = (x - minX) / (double) Math.max(1, maxX - minX), v = (z - minZ) / (double) Math.max(1, maxZ - minZ);
         double fallen = ((corner & 1) == 0 ? u : 1 - u) * 0.5 + ((corner & 2) == 0 ? v : 1 - v) * 0.5;
         boolean pier = Math.min(x - minX, maxX - x) <= 1 && Math.min(z - minZ, maxZ - z) <= 1;
-        double h = max * (1.1 - 1.1 * fallen) + (pier ? 1.5 : 0) + (Hash.noise(x, z, 3, 70) - 0.5) * 4;
+        double h = max * (1.1 - 1.4 * fallen) + (pier ? 1.5 : 0) + (Hash.noise(x, z, 3, 70) - 0.5) * 4;
         return (int) Math.max(-1, Math.min(max, Math.round(h)));
     }
 }
