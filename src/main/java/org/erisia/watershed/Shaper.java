@@ -217,7 +217,7 @@ final class Shaper {
      */
     static int untree(ServerLevel level, Network net, int x, int z, int top, java.util.List<net.minecraft.world.level.levelgen.structure.BoundingBox> keep) {
         BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos(x, top, z);
-        if (!Lakes.woody(level.getBlockState(p))) return top;
+        if (!Lakes.woody(level.getBlockState(p)) || Ruins.in(keep, x, top, z)) return top;
         int g = top;
         while (g > level.getMinY() && Lakes.woody(level.getBlockState(p.set(x, g, z)))) g--;
         BlockState ground = level.getBlockState(p.set(x, g, z));

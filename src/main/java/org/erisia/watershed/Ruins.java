@@ -98,14 +98,15 @@ final class Ruins {
     private Ruins() {
     }
 
-    static boolean in(List<BoundingBox> boxes, int x, int z) {
-        for (BoundingBox b : boxes) if (x >= b.minX() && x <= b.maxX() && z >= b.minZ() && z <= b.maxZ()) return true;
+    /** Is the block in one of the boxes, or in the ground under it? */
+    static boolean in(List<BoundingBox> boxes, int x, int y, int z) {
+        for (BoundingBox b : boxes) if (x >= b.minX() && x <= b.maxX() && z >= b.minZ() && z <= b.maxZ() && y <= b.maxY()) return true;
         return false;
     }
 
-    /** The houses, lamp posts and the like of new villages reaching into this chunk, whole or not. */
+    /** The houses, lamp posts and the like of any village within a chunk of this one, whole or not: their posts aren't trees. */
     static List<BoundingBox> boxes(ServerLevel level, LevelChunk c) {
-        return Lakes.active() ? pieces(level, c, StructureTemplatePool.Projection.RIGID).stream().map(PoolElementStructurePiece::getBoundingBox).toList() : List.of();
+        return pieces(level, c, StructureTemplatePool.Projection.RIGID, 16, false).stream().map(PoolElementStructurePiece::getBoundingBox).toList();
     }
 
     /** The highest block of water over the column in the lake's mean state, or MIN_VALUE: no lake there. */
@@ -162,16 +163,20 @@ final class Ruins {
         return !any;
     }
 
-    /** The pieces of new villages reaching into this chunk that were placed so: RIGID, houses; TERRAIN_MATCHING, streets; null, either. */
+    /** The pieces of new villages with a lake reaching into this chunk that were placed so: RIGID, houses; TERRAIN_MATCHING, streets; null, either. */
     private static List<PoolElementStructurePiece> pieces(ServerLevel level, LevelChunk c, StructureTemplatePool.Projection how) {
+        return pieces(level, c, how, SPILL, true);
+    }
+
+    private static List<PoolElementStructurePiece> pieces(ServerLevel level, LevelChunk c, StructureTemplatePool.Projection how, int by, boolean fresh) {
         List<PoolElementStructurePiece> out = new ArrayList<>();
         var known = level.registryAccess().lookupOrThrow(Registries.STRUCTURE);
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s -> known.wrapAsHolder(s).is(StructureTags.VILLAGE)))
-            if (fresh(level, c, st)) for (var pc : st.getPieces())
+            if (!fresh || fresh(level, c, st)) for (var pc : st.getPieces())
                 // (features are hay bales and trees)
                 if (pc instanceof PoolElementStructurePiece e && !(e.getElement() instanceof FeaturePoolElement) && (how == null || e.getElement().getProjection() == how)
-                    && e.getBoundingBox().intersects(x0 - SPILL, z0 - SPILL, x0 + 15 + SPILL, z0 + 15 + SPILL)) out.add(e);
+                    && e.getBoundingBox().intersects(x0 - by, z0 - by, x0 + 15 + by, z0 + 15 + by)) out.add(e);
         return out;
     }
 
@@ -225,6 +230,11 @@ final class Ruins {
             BlockState now = gap || y > cut && !chest ? Blocks.AIR.defaultBlockState() : chest ? s : aged(level, s, p, h.water, y == cut);
             gap |= now.isAir();
             changed += set(level, p, s, now);
+        }
+        // (a tree that grew into the house went with it, so its top does too)
+        for (; y <= h.box.maxY() + Lakes.LEAF_REACH; y++) {
+            BlockState s = level.getBlockState(p.set(x, y, z));
+            if (Lakes.wildLeaves(s)) changed += set(level, p, s, Blocks.AIR.defaultBlockState());
         }
         return changed;
     }

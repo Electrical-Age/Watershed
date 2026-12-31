@@ -417,10 +417,10 @@ public final class Lakes {
                 for (int dy = -1; dy <= 1; dy++)
                     for (int dz = -1; dz <= 1; dz++) {
                         BlockPos o = p.offset(dx, dy, dz);
-                        if (!Watershed.loaded(level, o) || seen.containsKey(o) || Ruins.in(keep, o.getX(), o.getZ())) continue;
+                        if (!Watershed.loaded(level, o) || seen.containsKey(o)) continue;
                         BlockState os = level.getBlockState(o);
                         // from leaves only to more leaves (not into the next tree's trunk), and not too far
-                        if (woody(os) && log || wildLeaves(os) && dist < LEAF_REACH) {
+                        if (woody(os) && log && !Ruins.in(keep, o.getX(), o.getY(), o.getZ()) || wildLeaves(os) && dist < LEAF_REACH) {
                             seen.put(o, dist + 1);
                             q.add(o);
                         }
@@ -451,7 +451,7 @@ public final class Lakes {
     /**
      * As EA's oil reservoirs (Baughn: spots missed): every cell of a lake column, from its ceiling down to its floor (the
      * first block that isn't lake content: ground, or a player's dam), set to what it should be, water up to the top and
-     * air above, whatever it held. paint: the lake is new here, so trees standing in it go first (keep: a new
+     * air above, whatever it held. paint: the lake is new here, so trees standing in it go first (keep: a
      * village's houses and lamp posts, whose posts aren't trees), and structures drown.
      */
     static void syncChunk(ServerLevel level, LevelChunk c, boolean paint, List<net.minecraft.world.level.levelgen.structure.BoundingBox> keep) {
@@ -470,10 +470,12 @@ public final class Lakes {
                 // lake): when the lake is painted, the air in them fills too, down to the lake's bed
                 boolean drown = paint && Watershed.inStructure(boxes, x, t, z);
                 if (frozen(level, l)) t = bed - 1;   // (a lake in an ice or snow biome: none, its water taken out, Baughn)
-                if (paint && !Ruins.in(keep, x, z))
+                if (paint)
                     for (int y = ceil; y > bed; y--) {
                         BlockState s = level.getBlockState(p.set(x, y, z));
-                        if (woody(s)) changed += clearTree(level, p, keep);
+                        if (woody(s)) {
+                            if (!Ruins.in(keep, x, y, z)) changed += clearTree(level, p, keep);
+                        }
                         else if (wildLeaves(s)) {
                             level.setBlock(p, air, 2 | 16);
                             changed++;
