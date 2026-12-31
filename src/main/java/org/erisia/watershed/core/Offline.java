@@ -194,6 +194,8 @@ public final class Offline {
         Basins b = new Basins(p.height, r.filled, p.outlet, c.n);
         int holes = b.swallowHoles(p.height, p.outlet);
         if (holes > 0) {
+            r = null;   // (on the whole map either is most of a gigabyte)
+            b = null;
             r = new Routing(p.height, p.outlet, runoff, c.n, c.n, Cells.CELL, Hydro.magnify());
             b = new Basins(p.height, r.filled, p.outlet, c.n);
         }

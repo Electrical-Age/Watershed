@@ -104,4 +104,28 @@ public class RaiseTest {
         assertEquals(0, lakeCells(route(raised(cells(deep), hit))), "with the ring raised it's a pit, and drains");
         assertEquals(was, lakeCells(apply(deep, hit).pass()));
     }
+
+    @Test
+    void aVillageRoundTwoLakesInOneKeepsBoth() {
+        // one lake over two hollows, the deep one a pit once the ring is raised: what stays of it stands lower
+        IntBinaryOperator two = (x, z) -> (int) Math.round(Math.max(Math.max(0, 16.5 * (1 - Math.hypot(x - 40, z - 32) / 10)), 11 * (1 - Math.hypot(x - 40, z - 46) / 9)));
+        Offline.Pass was = route(cells(two));
+        assertTrue(lakeCells(was) > 0);
+        boolean[] hit = box(26, 18, 54, 60);
+        for (int z = 0; z < N; z++) for (int x = 0; x < N; x++) if (two.applyAsInt(x, z) > 0) hit[z * N + x] = false;
+        Raise.Result u = apply(two, hit);
+        assertEquals(level(was), level(u.pass()), 0.51);
+        assertTrue(lakeCells(u.pass()) * 2 >= lakeCells(was));
+    }
+
+    @Test
+    void aVillageFarOffOnALevelPlainStaysRaised() {
+        // dead level but for the valley's own hollow, which the first village lifts
+        IntBinaryOperator plain = (x, z) -> x / 2 + bowl(11).applyAsInt(x, z);
+        boolean[] hit = box(26, 18, 54, 46);
+        for (int z = 2; z < 8; z++) for (int x = 6; x < 12; x++) hit[z * N + x] = true;
+        Raise.Result u = apply(plain, hit);
+        assertTrue(hit[5 * N + 8], "the far one stays");
+        assertEquals(36, u.raised());
+    }
 }

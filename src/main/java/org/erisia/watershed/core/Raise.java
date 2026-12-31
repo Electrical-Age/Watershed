@@ -40,18 +40,23 @@ public final class Raise {
         for (int round = 0; ; round++) {
             Offline.Pass f = route.get();
             Basins now = f.basins();
-            boolean[] known = new boolean[now.count + 1], wrong = new boolean[now.count + 1], kept = new boolean[real.count + 1];
+            boolean[] known = new boolean[now.count + 1], wrong = new boolean[now.count + 1], lost = new boolean[real.count + 1];
+            int[] cells = new int[real.count + 1];
+            float[] top = new float[real.count + 1];
             for (int i = 0; i < nn; i++) {
                 int id = now.label[i], was = real.label[i];
                 if (!now.lake(id) || !real.lake(was)) continue;
                 known[id] = true;
-                kept[was] = true;
+                cells[was]++;
+                top[was] = Math.max(top[was], f.routing().filled[i]);
                 if (f.routing().filled[i] > level[was] + TOLERANCE) wrong[id] = true;
             }
             int lakes = 0;
             for (int id = 1; id <= now.count; id++) if (now.lake(id) && (wrong[id] |= !known[id])) lakes++;
-            for (int id = 1; id <= real.count; id++) if (real.lake(id) && !kept[id]) lakes++;
-            int took = lakes == 0 || round == ROUNDS ? 0 : takeBack(c, hit, by, f, i -> wrong[now.label[i]] || real.lake(real.label[i]) && !kept[real.label[i]]);
+            // (lost: gone, or what is left of it stands lower or is less than half of it)
+            for (int id = 1; id <= real.count; id++)
+                if (real.lake(id) && (lost[id] = top[id] < level[id] - TOLERANCE || cells[id] * 2 < real.size[id])) lakes++;
+            int took = lakes == 0 || round == ROUNDS ? 0 : takeBack(c, hit, by, f, i -> wrong[now.label[i]] || lost[real.label[i]]);
             if (took == 0) return new Result(raised - back, back, lakes, f);
             back += took;
         }
@@ -60,7 +65,7 @@ public final class Raise {
     /** The raised patches in or at the changed lakes back to their real height. */
     private static int takeBack(Cells c, boolean[] hit, int by, Offline.Pass f, IntPredicate changed) {
         int n = c.n, nn = n * n, took = 0;
-        byte[] dry = new byte[nn];   // 0: not reached; 1 + the dry cells since the water
+        byte[] dry = new byte[nn];   // 0: not reached; 1 + the dry cells since the changed lake
         int[] q = new int[1024];
         int head = 0, tail = 0;
         for (int i = 0; i < nn; i++)
@@ -84,7 +89,8 @@ public final class Raise {
                     int j = z * n + x;
                     // (from a patch only on over the patch: dry ground past it isn't the lake's)
                     if (dry[j] != 0 || patch && !hit[j]) continue;
-                    int d = hit[j] || f.routing().filled[j] > f.prep().height[j] ? 1 : dry[i] + 1;
+                    // (its shallows at the same count; other puddles don't start it anew: on a dead-level plain it ran on for ever)
+                    int d = hit[j] || f.routing().filled[j] > f.prep().height[j] ? dry[i] : dry[i] + 1;
                     if (d > 1 + RIM) continue;
                     if (tail == q.length) q = Arrays.copyOf(q, tail * 2);
                     dry[j] = (byte) d;
