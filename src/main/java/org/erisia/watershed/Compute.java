@@ -120,8 +120,8 @@ final class Compute implements Runnable {
             BlockHeights bh = new BlockHeights(tmp, N);
             Cells cells = new Cells(half);
             scan(cells, bh);
-            int raised = raiseDry(cells);
-            Watershed.LOG.info("Watershed compute: {} structure boxes; {} cells raised {} for the routing to bend round", dry.size(), raised, DRY_RAISE);
+            boolean[] raise = dryCells(cells);
+            Watershed.LOG.info("Watershed compute: {} structure boxes", dry.size());
             if (Files.exists(dir.resolve("dump"))) {   // (tests: the cells, to compare with tools/hydro/extract.py's)
                 Path d = dir.resolve("dump");
                 Offline.Npy.writeShorts(d.resolve("ground.npy"), cells.n, cells.ground);
@@ -140,7 +140,7 @@ final class Compute implements Runnable {
                 watery[i] = wateryByName.getOrDefault(nm, false);
             }
             Set<Long> rift = riftChunks();
-            Offline.Result r = Offline.run(cells, table, watery, rift, level.getSeed(), m -> {
+            Offline.Result r = Offline.run(cells, table, watery, rift, level.getSeed(), raise, DRY_RAISE, m -> {
                 message = m;
                 Watershed.LOG.info("Watershed compute: {}", m);
             });
@@ -301,7 +301,7 @@ final class Compute implements Runnable {
     /**
      * Structures' boxes for the routing (Watershed.keepDry's pieces grown by 4, and the whole of a big one by 3), from loaded chunks
      * and the saved starts. The painter puts no water there, so a stream crossing one vanished at its edge and came back
-     * past it (Baughn at an illager camp, 6545 6350): the routing treats them as high ground instead (raiseDry).
+     * past it (Baughn at an illager camp, 6545 6350): the routing treats them as high ground instead (dryCells, core.Raise).
      */
     final List<int[]> dry = java.util.Collections.synchronizedList(new ArrayList<>());
 
@@ -331,9 +331,8 @@ final class Compute implements Runnable {
     /** How much higher a structure's cells stand for the routing (blocks): streams bend round them where they can. */
     static final int DRY_RAISE = 4;
 
-    /** Cells under a keep-dry box at the ground's band (as Watershed.inStructure: maxY >= ground - 2, minY <= ground + 4)
-     *  raised by DRY_RAISE. Returns the cells raised. */
-    int raiseDry(Cells cells) {
+    /** Cells under a keep-dry box at the ground's band (as Watershed.inStructure: maxY >= ground - 2, minY <= ground + 4). */
+    boolean[] dryCells(Cells cells) {
         int n = cells.n;
         boolean[] hit = new boolean[n * n];
         synchronized (dry) {
@@ -349,13 +348,7 @@ final class Compute implements Runnable {
                     }
             }
         }
-        int k = 0;
-        for (int i = 0; i < hit.length; i++)
-            if (hit[i]) {
-                cells.ground[i] += DRY_RAISE;
-                k++;
-            }
-        return k;
+        return hit;
     }
 
     void add(Cells cells, BlockHeights bh, BiomeResolver biomes, int cx, int cz, Columns col) {
