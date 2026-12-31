@@ -191,7 +191,7 @@ public final class Lakes {
             if (c != null) {
                 long t0 = System.nanoTime();
                 try {
-                    syncChunk(level, c, false);
+                    syncChunk(level, c, false, List.of());
                 } catch (RuntimeException | StackOverflowError | LinkageError ex) {
                     Watershed.tickFailed("the lake sync", k, ex);
                 }
@@ -448,18 +448,13 @@ public final class Lakes {
     /** Leaves as far as vanilla's decay distance (7) from the tree's wood go with it. */
     static final int LEAF_REACH = 7;
 
-    /** Each lake column in the chunk to its lake's top: water above it out (and water plants and ice), air below it
-     *  down to the bed filled; nothing else touched; structures drown. */
-    static void syncChunk(ServerLevel level, LevelChunk c) {
-        syncChunk(level, c, true);
-    }
-
     /**
      * As EA's oil reservoirs (Baughn: spots missed): every cell of a lake column, from its ceiling down to its floor (the
      * first block that isn't lake content: ground, or a player's dam), set to what it should be, water up to the top and
-     * air above, whatever it held. paint: the lake is new here, so trees standing in it go first.
+     * air above, whatever it held. paint: the lake is new here, so trees standing in it go first (not the posts of a ruin), and
+     * structures drown.
      */
-    static void syncChunk(ServerLevel level, LevelChunk c, boolean paint) {
+    static void syncChunk(ServerLevel level, LevelChunk c, boolean paint, List<Ruins.House> ruins) {
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = Watershed.structureBoxes(level, c);
         BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
@@ -475,7 +470,9 @@ public final class Lakes {
                 // lake): when the lake is painted, the air in them fills too, down to the lake's bed
                 boolean drown = paint && Watershed.inStructure(boxes, x, t, z);
                 if (frozen(level, l)) t = bed - 1;   // (a lake in an ice or snow biome: none, its water taken out, Baughn)
-                if (paint)
+                boolean ruin = false;
+                for (Ruins.House h : ruins) ruin |= h.in(x, z);
+                if (paint && !ruin)
                     for (int y = ceil; y > bed; y--) {
                         BlockState s = level.getBlockState(p.set(x, y, z));
                         if (woody(s)) changed += clearTree(level, p);

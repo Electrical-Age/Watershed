@@ -36,4 +36,15 @@ public final class Hash {
         h ^= h >>> 16;
         return h;
     }
+
+    /** Smooth value noise on (x, z), features about `scale` across, 0..1. */
+    public static float noise(int wx, int wz, int scale, int salt) {
+        float fx = wx / (float) scale, fz = wz / (float) scale;
+        int ix = (int) Math.floor(fx), iz = (int) Math.floor(fz);
+        float u = fx - ix, v = fz - iz;
+        u = u * u * (3 - 2 * u);
+        v = v * v * (3 - 2 * v);
+        float a = hash(ix, iz, salt), b = hash(ix + 1, iz, salt), c = hash(ix, iz + 1, salt), d = hash(ix + 1, iz + 1, salt);
+        return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
+    }
 }

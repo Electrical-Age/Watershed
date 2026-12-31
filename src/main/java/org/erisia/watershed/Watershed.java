@@ -696,7 +696,14 @@ public final class Watershed {
         if (changed > 0) c.markUnsaved();
         if (skipped > 0) LOG.debug("Watershed: chunk {}: {} stream columns left alone (the ground changed since the compute)", c.getPos(), skipped);
         t2 = System.nanoTime();
-        if (Lakes.active()) Lakes.syncChunk(level, c);
+        List<Ruins.House> ruins = Ruins.houses(level, c);
+        int ruined = Ruins.ruin(level, c, ruins);
+        changed += ruined;
+        if (Lakes.active()) Lakes.syncChunk(level, c, true, ruins);
+        changed += Ruins.lanes(level, c);
+        int gone = Ruins.empty(level, c, ruins);
+        if (ruined > 0 || gone > 0) LOG.info("Watershed: a village in a lake at chunk {} (floors {}): {} blocks ruined, {} residents left out", c.getPos(),
+            ruins.stream().map(h -> h.box().minX() + " " + h.floor() + " " + h.box().minZ()).toList(), ruined, gone);
         t3 = System.nanoTime();
         if (changed > 0 || Lakes.active()) unfloat(level, c);
         try {

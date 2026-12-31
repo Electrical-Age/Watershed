@@ -99,17 +99,6 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         this.plants = plants;
     }
 
-    /** Smooth value noise on world pixel coordinates, features about `scale` pixels, 0..1. */
-    static float noise(int wx, int wz, int scale, int salt) {
-        float fx = wx / (float) scale, fz = wz / (float) scale;
-        int ix = (int) Math.floor(fx), iz = (int) Math.floor(fz);
-        float u = fx - ix, v = fz - iz;
-        u = u * u * (3 - 2 * u);
-        v = v * v * (3 - 2 * v);
-        float a = Hash.hash(ix, iz, salt), b = Hash.hash(ix + 1, iz, salt), c = Hash.hash(ix, iz + 1, salt), d = Hash.hash(ix + 1, iz + 1, salt);
-        return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
-    }
-
     /**
      * Per pixel of the 18 x 18 grid (the block's 16 x 16 and a pixel of each neighbour round it; index (px+1)*18 + pz+1):
      * how far into the bed it is, 0 at the bank to 1 in the stream's middle, or -1 outside. The half-width wobbles by
@@ -130,7 +119,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                     double x = (px + 0.5) / 16, z = (pz + 0.5) / 16;
                     double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((x - x1) * dx + (z - z1) * dz) / l2));
                     double ex = x1 + t * dx - x, ez = z1 + t * dz - z;
-                    double r = wobble ? Math.max(1.5 / 16, r0 + (noise(bx * 16 + px, bz * 16 + pz, 5, 11) - 0.5) * 3 / 16) : r0;
+                    double r = wobble ? Math.max(1.5 / 16, r0 + (Hash.noise(bx * 16 + px, bz * 16 + pz, 5, 11) - 0.5) * 3 / 16) : r0;
                     double f = 1 - Math.sqrt(ex * ex + ez * ez) / r;
                     int k = (px + 1) * 18 + pz + 1;
                     if (f >= 0 && f > in[k]) in[k] = (float) f;
@@ -187,14 +176,14 @@ public final class StreamBedModel implements DynamicBlockStateModel {
      */
     static int floorOf(int wx, int wz, float in, int speed, BlockState host) {
         if (in < MARGIN) {
-            float m = noise(wx, wz, 6, 31), k = noise(wx, wz, 4, 37);
+            float m = Hash.noise(wx, wz, 6, 31), k = Hash.noise(wx, wz, 4, 37);
             if ((host.is(Blocks.GRASS_BLOCK) || host.is(Blocks.PODZOL) || host.is(Blocks.MYCELIUM)) && m > 0.42f) return GROUND;
             return k < 0.45f ? DIRT : k < 0.8f ? COARSE : MUD;
         }
-        float n = noise(wx, wz, 5, 23), h = Hash.hash(wx, wz, 29);
+        float n = Hash.noise(wx, wz, 5, 23), h = Hash.hash(wx, wz, 29);
         if (host.is(Blocks.SAND) || host.is(Blocks.RED_SAND)) return n < 0.7f ? SAND : GRAVEL;
         // (moss on the rapids' stones: Baughn 2026-10-24, plants biologically right)
-        if (host.is(Blocks.GRAVEL) || speed >= 2) return n < 0.55f ? GRAVEL : n < 0.8f ? (noise(wx, wz, 3, 53) < 0.45f ? MOSSY : COBBLE)
+        if (host.is(Blocks.GRAVEL) || speed >= 2) return n < 0.55f ? GRAVEL : n < 0.8f ? (Hash.noise(wx, wz, 3, 53) < 0.45f ? MOSSY : COBBLE)
             : h < 0.5f ? COARSE : GRAVEL;
         // (sand sparingly: its bright flecks along the banks were noisy, AdventurAgent)
         if (speed == 1) return n < 0.45f ? GRAVEL : n < 0.88f ? COARSE : h < 0.5f ? SAND : CLAY;
