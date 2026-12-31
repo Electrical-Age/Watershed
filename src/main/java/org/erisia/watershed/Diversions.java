@@ -181,7 +181,10 @@ final class Diversions {
             else note(sl, e.getPos(), who);
         });
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> tick(e.getServer().overworld()));
-        NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, e -> placed.clear());
+        NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, e -> {
+            placed.clear();
+            told.clear();
+        });
     }
 
     private static void note(ServerLevel level, BlockPos p, net.minecraft.world.entity.Entity who) {
@@ -485,11 +488,20 @@ final class Diversions {
             + changes.size() + " blocks.";
     }
 
+    /** When each player was last told why nothing happens: once in 10 s, not at every block of a wall. */
+    private static final Map<java.util.UUID, Long> told = new HashMap<>();
+
     private static String refuse(ServerLevel level, BlockPos pos, ServerPlayer player, String why) {
+        String said = "Nothing changes: " + why + ".";
+        if (player != null) {
+            long now = level.getServer().getTickCount();
+            Long before = told.put(player.getUUID(), now);
+            if (before != null && now - before < 200) return said;
+        }
         Component c = Component.translatable("message.watershed.dam." + why);
         level.playSound(null, pos, SoundEvents.GRAVEL_PLACE, SoundSource.BLOCKS, 0.8f, 0.5f);
         if (player != null) player.sendOverlayMessage(c);
-        return "Nothing changes: " + why + ".";
+        return said;
     }
 
     // --- the plan ------------------------------------------------------------------------------------------------------
@@ -563,7 +575,10 @@ final class Diversions {
                 Optional<Bed> old = p.bed(b);
                 if (p.state(b).is(Registry.STREAM_BED.get()) && old.isPresent()) {
                     List<Float> all = new ArrayList<>(old.get().pieces);
-                    all.addAll(piece);
+                    // (from the old water itself: a column the stream only grazes has none in its middle)
+                    float[] c = onto(all);
+                    if (in != null) all.addAll(line(edge(in), c, width));
+                    if (out != null) all.addAll(line(c, edge(out), width));
                     p.set(b, p.state(b), new Bed(old.get().host, all, falls ? 2 : old.get().speed));
                 } else {
                     BlockState host = p.state(b);
@@ -595,10 +610,33 @@ final class Diversions {
         return n == i + 1 ? Direction.EAST : n == i - 1 ? Direction.WEST : n == i + SIZE ? Direction.SOUTH : Direction.NORTH;
     }
 
-    /** The stream's line through a block, from the middle of one side to the middle of another (null: the block's centre). */
+    /** The stream's line through a new block, from the middle of one side to the middle of another. */
     private static List<Float> piece(Direction in, Direction out, float width) {
-        return List.of(0.5f + (in == null ? 0 : in.getStepX() * 0.5f), 0.5f + (in == null ? 0 : in.getStepZ() * 0.5f),
-            0.5f + (out == null ? 0 : out.getStepX() * 0.5f), 0.5f + (out == null ? 0 : out.getStepZ() * 0.5f), width);
+        return line(in == null ? new float[]{0.5f, 0.5f} : edge(in), out == null ? new float[]{0.5f, 0.5f} : edge(out), width);
+    }
+
+    private static float[] edge(Direction d) {
+        return new float[]{0.5f + d.getStepX() * 0.5f, 0.5f + d.getStepZ() * 0.5f};
+    }
+
+    private static List<Float> line(float[] a, float[] b, float width) {
+        return List.of(a[0], a[1], b[0], b[1], width);
+    }
+
+    /** The point of a bed's lines nearest the block's middle, kept in the block. */
+    private static float[] onto(List<Float> p) {
+        float[] best = {0.5f, 0.5f};
+        double bd = Double.MAX_VALUE;
+        for (int i = 0; i + 4 < p.size(); i += 5) {
+            double x = p.get(i), z = p.get(i + 1), dx = p.get(i + 2) - x, dz = p.get(i + 3) - z, l2 = dx * dx + dz * dz;
+            double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((0.5 - x) * dx + (0.5 - z) * dz) / l2));
+            double a = Math.max(0, Math.min(1, x + t * dx)), b = Math.max(0, Math.min(1, z + t * dz)), d = Math.hypot(a - 0.5, b - 0.5);
+            if (d < bd) {
+                bd = d;
+                best = new float[]{(float) a, (float) b};
+            }
+        }
+        return best;
     }
 
     /** The old bed's columns that dry, nearest the dam first: down to where the water comes back or a side stream joins. */
