@@ -21,6 +21,9 @@ public final class Registry {
     /** Falling water where a stream drops 2+ blocks (StreamFallBlock). */
     public static final DeferredBlock<StreamFallBlock> STREAM_FALL = BLOCKS.registerBlock("stream_fall", StreamFallBlock::new,
         p -> p.strength(0f).noLootTable().noOcclusion().replaceable().noCollision().sound(net.minecraft.world.level.block.SoundType.EMPTY));
+    /** Still water behind a dam (Diversions): looks like water, never flows. */
+    public static final DeferredBlock<StreamPoolBlock> STREAM_POOL = BLOCKS.registerBlock("stream_pool", StreamPoolBlock::new,
+        p -> p.strength(0f).noLootTable().noOcclusion().replaceable().noCollision().sound(net.minecraft.world.level.block.SoundType.EMPTY));
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StreamBedEntity>> STREAM_BED_ENTITY =
         BLOCK_ENTITIES.register("stream_bed", () -> new BlockEntityType<>(StreamBedEntity::new, STREAM_BED.get(), STREAM_FALL.get()));
 

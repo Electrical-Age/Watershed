@@ -57,6 +57,7 @@ public final class Watershed {
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.LOCAL, Config.SPEC);
         Registry.register(modBus);
         LakeReservoirs.register();
+        Diversions.register();
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, Watershed::started);
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
@@ -376,6 +377,8 @@ public final class Watershed {
                 src.sendSuccess(() -> Component.literal(ok ? "Computing the network in the background (/watershed status)." : "A compute is already running."), true);
                 return ok ? 1 : 0;
             }))
+            .then(Diversions.damCommand())
+            .then(Diversions.listCommand())
             .then(Commands.literal("info").executes(c -> {
                 var src = c.getSource();
                 src.sendSuccess(() -> Component.literal(network == null ? "No network." : "Network: " + network.segmentCount + " segments, "
@@ -406,17 +409,21 @@ public final class Watershed {
         for (int y = top - 4; y <= top + 4; y++) {
             BlockState s = level.getBlockState(p.set(x, y, z));
             if (s.isAir() || !s.getFluidState().isEmpty() || clearable(s) || s.hasBlockEntity() && s.getBlock() instanceof StreamBedBlock) continue;
-            if (s.is(net.minecraft.tags.BlockTags.DIRT) || s.is(net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD) || s.is(net.minecraft.tags.BlockTags.SAND)
+            if (naturalBlock(s)) continue;
+            return false;
+        }
+        return true;
+    }
+
+    /** Ground, rock, a tree, snow or ice: nothing built. */
+    static boolean naturalBlock(BlockState s) {
+        return (s.is(net.minecraft.tags.BlockTags.DIRT) || s.is(net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD) || s.is(net.minecraft.tags.BlockTags.SAND)
                 || s.is(net.minecraft.tags.BlockTags.LOGS) || s.is(net.minecraft.tags.BlockTags.LEAVES) || s.is(net.minecraft.tags.BlockTags.SNOW)
                 || s.is(net.minecraft.tags.BlockTags.ICE) || s.is(net.minecraft.tags.BlockTags.TERRACOTTA) || s.is(net.minecraft.tags.BlockTags.STONE_ORE_REPLACEABLES)
                 || s.is(net.minecraft.tags.BlockTags.DEEPSLATE_ORE_REPLACEABLES) || s.is(net.neoforged.neoforge.common.Tags.Blocks.ORES)
                 || s.is(Blocks.GRAVEL) || s.is(Blocks.CLAY) || s.is(Blocks.MOSS_BLOCK) || s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.SANDSTONE)
                 || s.is(Blocks.RED_SANDSTONE) || s.is(Blocks.CALCITE) || s.is(Blocks.DRIPSTONE_BLOCK) || s.is(Blocks.POWDER_SNOW)
-                || s.is(Registry.STREAM_BED.get()) || s.getBlock() instanceof StreamBedBlock)
-                continue;
-            return false;
-        }
-        return true;
+                || s.is(Registry.STREAM_BED.get()) || s.getBlock() instanceof StreamBedBlock);
     }
 
     static boolean clearable(BlockState s) {

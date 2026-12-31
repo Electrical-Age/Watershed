@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "top=true": { "model": "watershed:block/stream_pool_top" },
+    "top=false": { "model": "watershed:block/stream_pool" }
+  }
+}

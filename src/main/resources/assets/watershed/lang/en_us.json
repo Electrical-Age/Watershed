@@ -2,5 +2,9 @@
   "block.watershed.stream_in": "Stream in %s",
   "watershed.subtitle.wind": "Wind blows",
   "watershed.subtitle.rain_roof": "Rain drums on the roof",
-  "watershed.subtitle.sand": "Sand hisses"
+  "watershed.subtitle.sand": "Sand hisses",
+  "block.watershed.stream_pool": "Stream Pool",
+  "message.watershed.dam.wide": "This stream is too wide to turn aside.",
+  "message.watershed.dam.pool": "The water would have to back up too far, so the stream stays as it is.",
+  "message.watershed.dam.none": "The water finds no way back to its bed from here, so the stream stays as it is."
 }

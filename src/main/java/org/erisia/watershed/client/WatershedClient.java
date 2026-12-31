@@ -59,7 +59,7 @@ public final class WatershedClient {
                 }
             },
             net.minecraft.client.color.block.BlockTintSources.constant(net.minecraft.client.color.block.BlockColors.LILY_PAD_DEFAULT,
-                net.minecraft.client.color.block.BlockColors.LILY_PAD_IN_WORLD)), Registry.STREAM_BED.get(), Registry.STREAM_FALL.get()));
+                net.minecraft.client.color.block.BlockColors.LILY_PAD_IN_WORLD)), Registry.STREAM_BED.get(), Registry.STREAM_FALL.get(), Registry.STREAM_POOL.get()));
     }
 
     /** Plains grass (the colour the bed's floor textures look right beside). */
