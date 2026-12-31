@@ -495,8 +495,9 @@ final class Diversions {
         String said = "Nothing changes: " + why + ".";
         if (player != null) {
             long now = level.getServer().getTickCount();
-            Long before = told.put(player.getUUID(), now);
+            Long before = told.get(player.getUUID());
             if (before != null && now - before < 200) return said;
+            told.put(player.getUUID(), now);
         }
         Component c = Component.translatable("message.watershed.dam." + why);
         level.playSound(null, pos, SoundEvents.GRAVEL_PLACE, SoundSource.BLOCKS, 0.8f, 0.5f);
