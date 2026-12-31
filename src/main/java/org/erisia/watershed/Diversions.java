@@ -213,9 +213,9 @@ final class Diversions {
             } else if (d.undoing) {
                 it.remove();
                 data.setDirty();
-                long off = d.changes.stream().filter(c -> Watershed.loaded(level, c.pos) && !(level.getBlockState(c.pos) == c.was
+                long off = d.changes.stream().filter(c -> !d.dam.contains(c.pos) && Watershed.loaded(level, c.pos) && !(level.getBlockState(c.pos) == c.was
                     && Bed.at(level, c.pos).equals(c.wasBed))).count();
-                Watershed.LOG.info("Watershed: diversion #{} is undone; {} of {} blocks aren't as they were", d.id, off, d.changes.size());
+                Watershed.LOG.info("Watershed: diversion #{} is undone; {} of {} blocks aren't as they were (the dam's own not counted)", d.id, off, d.changes.size());
                 // (what is left of a broken dam may still block the stream; one undone by command stays undone)
                 if (broken(level, d)) for (BlockPos q : d.dam)
                     if (Watershed.loaded(level, q) && blocks(level, q)) {
@@ -413,23 +413,23 @@ final class Diversions {
         return s.isAir() || Watershed.clearable(s) && s.getFluidState().isEmpty() && !s.hasBlockEntity() && !s.is(BlockTags.CROPS);
     }
 
-    /** The lowest block in column i standing in the stream there, up to the top of the water falling into it; null if none. */
-    private static BlockPos obstacle(ServerLevel level, Window w, int i) {
+    /** The block in column i standing in the stream: on its bed, or as high as the placed one (at y0) where water falls into
+     *  the column; null if none. (Other heights are the land's own: a cliff beside a fall.) */
+    private static BlockPos obstacle(ServerLevel level, Window w, int i, int y0) {
         int y = w.bedLevel(i), x = w.x(i), z = w.z(i), top = y + 1;
         for (Direction d : Direction.Plane.HORIZONTAL) {
             int n = w.at(x + d.getStepX(), z + d.getStepZ());
             if (w.owner[n] != null && w.bedLevel(n) != Detour.WALL) top = Math.max(top, w.bedLevel(n));
         }
-        for (int yy = y + 1; yy <= top; yy++) {
-            BlockPos p = new BlockPos(x, yy, z);
-            if (blocks(level, p)) return p;
-        }
-        return null;
+        BlockPos on = new BlockPos(x, y + 1, z);
+        if (blocks(level, on)) return on;
+        return y0 > y && y0 <= top && blocks(level, on.atY(y0)) ? on.atY(y0) : null;
     }
 
     /** A block stands at pos: if it (with those beside it) shuts a stream's whole width, turn the stream. Says what it did. */
     static String dam(ServerLevel level, BlockPos pos, String by, ServerPlayer player) {
         int px = pos.getX(), pz = pos.getZ();
+        long t0 = System.nanoTime();
         if (!blocks(level, pos)) return "That block doesn't hold water back.";
         if (!StasisCompat.landRunning(level, pos)) return "Time stands still there.";
         Window w = new Window(level, px, pz);
@@ -447,13 +447,13 @@ final class Diversions {
         w.dam.add(at);
         while (!q.isEmpty()) {
             int i = q.poll();
-            BlockPos p = obstacle(level, w, i);
+            BlockPos p = obstacle(level, w, i, pos.getY());
             if (p == null) return "That block isn't in the water.";
             dam.add(p);
             for (int dx = -1; dx <= 1; dx++)
                 for (int dz = -1; dz <= 1; dz++) {
                     int n = i + dz * SIZE + dx;
-                    if (Math.abs(w.x(n) - px) <= 6 && Math.abs(w.z(n) - pz) <= 6 && !w.dam.contains(n) && w.ours(n) && obstacle(level, w, n) != null) {
+                    if (Math.abs(w.x(n) - px) <= 6 && Math.abs(w.z(n) - pz) <= 6 && !w.dam.contains(n) && w.ours(n) && obstacle(level, w, n, pos.getY()) != null) {
                         w.dam.add(n);
                         q.add(n);
                     }
@@ -479,7 +479,8 @@ final class Diversions {
         data.setDirty();
         level.playSound(null, pos, SoundEvents.GENERIC_SPLASH, SoundSource.BLOCKS, 0.6f, 0.6f);
         level.sendParticles(ParticleTypes.SPLASH, px + 0.5, pos.getY() + 0.3, pz + 0.5, 30, 0.5, 0.2, 0.5, 0.1);
-        Watershed.LOG.info("Watershed: diversion {} ({} columns, {} under a pool)", d.describe(), way.path().length, way.pool().size());
+        Watershed.LOG.info("Watershed: diversion {} ({} columns, {} under a pool, planned in {} ms)", d.describe(), way.path().length,
+            way.pool().size(), (System.nanoTime() - t0) / 1000000);
         return "The stream turns: diversion #" + d.id + ", " + (way.path().length - 2) + " columns, " + way.pool().size() + " under a pool, "
             + changes.size() + " blocks.";
     }
