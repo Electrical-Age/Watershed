@@ -397,7 +397,7 @@ public final class Lakes {
      * A tree standing in a lake (Baughn 2026-10-24: trees in a lake), taken out when the lake is painted: the logs and
      * wild leaves (and bamboo, huge mushrooms: woody) joined to the log at p (26-neighbours), at most 4000 blocks, in loaded chunks.
      */
-    static int clearTree(ServerLevel level, BlockPos start) {
+    static int clearTree(ServerLevel level, BlockPos start, List<Ruins.House> ruins) {
         java.util.ArrayDeque<BlockPos> q = new java.util.ArrayDeque<>();
         // per block: steps since the last woody block (leaves farther than LEAF_REACH are the next tree's canopy: a
         // dark forest's canopy is one connected sheet)
@@ -417,7 +417,7 @@ public final class Lakes {
                 for (int dy = -1; dy <= 1; dy++)
                     for (int dz = -1; dz <= 1; dz++) {
                         BlockPos o = p.offset(dx, dy, dz);
-                        if (!Watershed.loaded(level, o) || seen.containsKey(o)) continue;
+                        if (!Watershed.loaded(level, o) || seen.containsKey(o) || Ruins.in(ruins, o.getX(), o.getZ())) continue;
                         BlockState os = level.getBlockState(o);
                         // from leaves only to more leaves (not into the next tree's trunk), and not too far
                         if (woody(os) && log || wildLeaves(os) && dist < LEAF_REACH) {
@@ -470,12 +470,10 @@ public final class Lakes {
                 // lake): when the lake is painted, the air in them fills too, down to the lake's bed
                 boolean drown = paint && Watershed.inStructure(boxes, x, t, z);
                 if (frozen(level, l)) t = bed - 1;   // (a lake in an ice or snow biome: none, its water taken out, Baughn)
-                boolean ruin = false;
-                for (Ruins.House h : ruins) ruin |= h.in(x, z);
-                if (paint && !ruin)
+                if (paint && !Ruins.in(ruins, x, z))
                     for (int y = ceil; y > bed; y--) {
                         BlockState s = level.getBlockState(p.set(x, y, z));
-                        if (woody(s)) changed += clearTree(level, p);
+                        if (woody(s)) changed += clearTree(level, p, ruins);
                         else if (wildLeaves(s)) {
                             level.setBlock(p, air, 2 | 16);
                             changed++;

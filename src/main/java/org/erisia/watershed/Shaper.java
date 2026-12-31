@@ -224,7 +224,7 @@ final class Shaper {
         // a trunk standing here leans aside if it can; else (a trunk, or a branch or cap over the column from a tree
         // rooted elsewhere: cherries, dark oaks, huge mushrooms) the whole tree goes
         if (!ground.isAir() && ground.getFluidState().isEmpty() && lean(level, net, x, g, z, top)) return g;
-        Lakes.clearTree(level, new BlockPos(x, top, z));
+        Lakes.clearTree(level, new BlockPos(x, top, z), List.of());
         int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
         return Lakes.woody(level.getBlockState(p.set(x, h, z))) ? top : Watershed.ground(level, x, z, h);
     }

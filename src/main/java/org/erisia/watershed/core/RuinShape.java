@@ -2,7 +2,7 @@ package org.erisia.watershed.core;
 
 /** How high a ruined house's walls still stand: it fell in from one corner, so the opposite one stands highest. */
 public final class RuinShape {
-    /** Never higher than this over the floor, and always this much under the house's top (so no roof stays on). */
+    /** Never higher than this over the floor, and this much under the house's top (so no roof stays on), but for huts under 4 tall. */
     static final int HIGHEST = 6, ROOF = 2;
 
     private RuinShape() {
@@ -17,7 +17,7 @@ public final class RuinShape {
         double u = (x - minX) / (double) Math.max(1, maxX - minX), v = (z - minZ) / (double) Math.max(1, maxZ - minZ);
         double fallen = ((corner & 1) == 0 ? u : 1 - u) * 0.5 + ((corner & 2) == 0 ? v : 1 - v) * 0.5;
         boolean pier = Math.min(x - minX, maxX - x) <= 1 && Math.min(z - minZ, maxZ - z) <= 1;
-        double h = max * (1.1 - 1.4 * fallen) + (pier ? 1.5 : 0) + (Hash.noise(x, z, 3, 70) - 0.5) * 4;
+        double h = max * (1.25 - 1.6 * fallen) + (pier ? 1.5 : 0) + (Hash.noise(x, z, 3, 70) - 0.5) * 3;
         return (int) Math.max(-1, Math.min(max, Math.round(h)));
     }
 }

@@ -104,6 +104,7 @@ public final class Watershed {
                 if (!Files.exists(dir.resolve("no-compute"))) startCompute(e.getServer());
             }
             // (a line torn by a hard kill, or garbage, is skipped with a warning rather than losing the rest of the start)
+            Ruins.load(dir);
             readLines(dir.resolve("painted.txt"), f -> painted.add(Long.parseLong(f[0])));
             Path a = dir.resolve("auto");
             auto = Files.exists(a);
@@ -219,6 +220,7 @@ public final class Watershed {
         if (network == null) return;
         ServerLevel level = e.getServer().overworld();
         Lakes.tick(e.getServer());
+        Ruins.tick(level);
         // auto: the loaded chunks round each player, nearest first (ChunkEvent.Load alone missed them)
         if (auto && queue.isEmpty() && e.getServer().getTickCount() % 10 == 0)
             for (var p : level.players()) {
@@ -625,7 +627,7 @@ public final class Watershed {
     /** The last paint's phases (ns): structures, columns, lakes' sync, the rest (PaintAll logs slow paints). */
     static final long[] paintPhases = new long[4];
 
-    /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates. */
+    /** Paint one chunk: lakes up to their level, then the channels' beds. Flags 2 | 16: no neighbour shape updates (a ruin's fences are joined up again by hand). */
     static void paint(ServerLevel level, LevelChunk c) {
         long t0 = System.nanoTime(), t1, t2, t3;
         painted.add(c.getPos().pack());
@@ -701,9 +703,9 @@ public final class Watershed {
         changed += ruined;
         if (Lakes.active()) Lakes.syncChunk(level, c, true, ruins);
         changed += Ruins.lanes(level, c);
-        int gone = Ruins.empty(level, c, ruins);
-        if (ruined > 0 || gone > 0) LOG.info("Watershed: a village in a lake at chunk {} (floors {}): {} blocks ruined, {} residents left out", c.getPos(),
-            ruins.stream().map(h -> h.box().minX() + " " + h.floor() + " " + h.box().minZ()).toList(), ruined, gone);
+        Ruins.people(level, c, ruins);
+        if (ruined > 0) LOG.info("Watershed: a village in a lake at chunk {} (houses {}): {} blocks ruined", c.getPos(),
+            ruins.stream().map(h -> h.box().minX() + " " + h.floor() + " " + h.box().minZ()).toList(), ruined);
         t3 = System.nanoTime();
         if (changed > 0 || Lakes.active()) unfloat(level, c);
         try {

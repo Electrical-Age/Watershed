@@ -9,9 +9,10 @@ import net.minecraft.tags.StructureTags;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.animal.golem.IronGolem;
-import net.minecraft.world.entity.decoration.HangingEntity;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.zombie.ZombieVillager;
 import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CrossCollisionBlock;
@@ -26,6 +27,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pools.FeaturePoolElement;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import net.minecraft.world.phys.AABB;
@@ -33,19 +35,33 @@ import net.neoforged.neoforge.common.Tags;
 import org.erisia.watershed.core.Hash;
 import org.erisia.watershed.core.RuinShape;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Villages a lake reaches into, when their land is new (Baughn 1588280245188960420, 1588285409580810242): the houses standing
- * in it are ruins, and nobody lives there. Everything follows from the place alone, so a house over a chunk border fits
- * together whatever order its chunks are painted in.
+ * in it are ruins, and nobody lives there. Whether a village is new is settled once, when its first chunk is painted; the rest
+ * follows from the place alone, so a house over a chunk border fits together whatever order its chunks are painted in.
  */
 final class Ruins {
     /** A house is a ruin with this share of its columns under water. */
     static final double WET = 0.25;
-    /** Land players have been near for longer than this (ticks) stays as it is. */
-    static final long FRESH = 1200;
+    /** Land players have been near for longer than this (ticks) stays as it is: too short to build or leave anything. */
+    static final long FRESH = 200;
+    /** Narrower pieces are lamp posts and the marks villagers and animals come from, not houses. */
+    static final int HOUSE = 4;
+    /** By start chunk: was the village new when its first chunk was painted (world/watershed/villages.txt)? */
+    static final Map<Long, Boolean> villages = new HashMap<>();
+    /** Painted village chunks whose people aren't loaded yet: they come from disk some ticks after the chunk. */
+    static final Set<Long> waiting = new HashSet<>();
     /** Its rubble lies this far round a house. */
     static final int SPILL = 2;
     /** What a block has weathered to, by what it was made of: whole, broken to a slab or a stair. */
@@ -75,21 +91,53 @@ final class Ruins {
     private Ruins() {
     }
 
+    static boolean in(List<House> houses, int x, int z) {
+        for (House h : houses) if (h.in(x, z)) return true;
+        return false;
+    }
+
     /** The highest block of water over the column in the lake's mean state, or MIN_VALUE: no lake there. */
     static int water(ServerLevel level, int x, int z) {
         int l = Lakes.lakeAt(x, z);
         return l < 0 || Lakes.frozen(level, l) ? Integer.MIN_VALUE : Lakes.topOf(Lakes.hy.eqStage[l], Lakes.hy.lakes[l].spill());
     }
 
-    /** The pieces of villages reaching into this chunk that were placed so: RIGID, houses; TERRAIN_MATCHING, streets. */
+    static void load(Path dir) throws IOException {
+        villages.clear();
+        waiting.clear();
+        Watershed.readLines(dir.resolve("villages.txt"), f -> villages.put(Long.parseLong(f[0]), f[1].equals("1")));
+    }
+
+    /** Is all of the village new: none of it painted before now, nor known to players as far as it is loaded? */
+    private static boolean fresh(ServerLevel level, LevelChunk c, StructureStart st) {
+        return villages.computeIfAbsent(st.getChunkPos().pack(), key -> {
+            BoundingBox b = st.getBoundingBox();
+            boolean fresh = true;
+            for (int cx = b.minX() >> 4; cx <= b.maxX() >> 4; cx++)
+                for (int cz = b.minZ() >> 4; cz <= b.maxZ() >> 4; cz++) {
+                    if (cx == c.getPos().x() && cz == c.getPos().z()) continue;
+                    LevelChunk o = level.getChunkSource().getChunkNow(cx, cz);
+                    fresh &= !Watershed.painted.contains(ChunkPos.pack(cx, cz)) && (o == null || o.getInhabitedTime() <= FRESH);
+                }
+            fresh &= c.getInhabitedTime() <= FRESH;
+            try {
+                Files.writeString(Watershed.dir.resolve("villages.txt"), key + " " + (fresh ? 1 : 0) + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (IOException ex) {
+                Watershed.LOG.warn("Watershed: villages.txt", ex);
+            }
+            return fresh;
+        });
+    }
+
+    /** The pieces of new villages reaching into this chunk that were placed so: RIGID, houses; TERRAIN_MATCHING, streets; null, either. */
     private static List<PoolElementStructurePiece> pieces(ServerLevel level, LevelChunk c, StructureTemplatePool.Projection how) {
         List<PoolElementStructurePiece> out = new ArrayList<>();
         var known = level.registryAccess().lookupOrThrow(Registries.STRUCTURE);
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ();
         for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s -> known.wrapAsHolder(s).is(StructureTags.VILLAGE)))
-            for (var pc : st.getPieces())
+            if (fresh(level, c, st)) for (var pc : st.getPieces())
                 // (features are hay bales and trees)
-                if (pc instanceof PoolElementStructurePiece e && !(e.getElement() instanceof FeaturePoolElement) && e.getElement().getProjection() == how
+                if (pc instanceof PoolElementStructurePiece e && !(e.getElement() instanceof FeaturePoolElement) && (how == null || e.getElement().getProjection() == how)
                     && e.getBoundingBox().intersects(x0 - SPILL, z0 - SPILL, x0 + 15 + SPILL, z0 + 15 + SPILL)) out.add(e);
         return out;
     }
@@ -100,6 +148,7 @@ final class Ruins {
         if (!Lakes.active() || c.getInhabitedTime() > FRESH) return out;
         for (PoolElementStructurePiece e : pieces(level, c, StructureTemplatePool.Projection.RIGID)) {
             BoundingBox b = e.getBoundingBox();
+            if (Math.min(b.getXSpan(), b.getZSpan()) < HOUSE) continue;
             int floor = b.minY() + e.getGroundLevelDelta(), wet = 0, top = Integer.MIN_VALUE;
             for (int x = b.minX(); x <= b.maxX(); x++)
                 for (int z = b.minZ(); z <= b.maxZ(); z++) {
@@ -128,7 +177,7 @@ final class Ruins {
         return changed;
     }
 
-    /** A column keeps what stands on its floor without a gap, up to where the walls broke off (chests stay with their floor). */
+    /** A column keeps what stands on its floor without a gap, up to where the walls broke off (chests stay with their floor, upstairs ones go). */
     private static int column(ServerLevel level, House h, int x, int z, BlockPos.MutableBlockPos p) {
         int cut = h.cut(x, z), y = h.floor, changed = 0;
         while (y <= h.box.maxY() && soil(level.getBlockState(p.set(x, y, z)))) y++;   // (the slope it is built into)
@@ -139,7 +188,7 @@ final class Ruins {
                 gap = true;
                 continue;
             }
-            boolean chest = level.getBlockEntity(p) instanceof RandomizableContainerBlockEntity;
+            boolean chest = level.getBlockEntity(p) instanceof RandomizableContainerBlockEntity && !PoiTypes.hasPoi(s);
             BlockState now = gap || y > cut && !chest ? Blocks.AIR.defaultBlockState() : chest ? s : aged(level, s, p, h.water, y == cut);
             gap |= now.isAir();
             changed += set(level, p, s, now);
@@ -170,7 +219,7 @@ final class Ruins {
     /**
      * A block after its time in the lake. Only what walls, floors and roofs are made of stays: no beds or workplaces (the villagers
      * on the dry side would claim them), doors, windows, lights, pots or signs. Whatever a wall was built of, patches of it are
-     * weathered, more at the waterline and under it; the edge it broke off at (top) is half slabs and stairs.
+     * weathered, more at the waterline and under it; the edge it broke off at (top) is partly slabs.
      */
     private static BlockState aged(ServerLevel level, BlockState s, BlockPos p, int water, boolean top) {
         BlockState air = Blocks.AIR.defaultBlockState();
@@ -180,9 +229,9 @@ final class Ruins {
             || s.is(Tags.Blocks.GLASS_BLOCKS) || s.is(Blocks.HAY_BLOCK)) return air;
         Kit kit = kit(s);
         float r = roll(p, 73);
-        if (top && full && r < 0.55f) return broken(kit, p);
-        // (noise is mostly near a half: over 0.45 is about three blocks in five, over 0.6 one in three)
-        if (clump(p.getX(), p.getY(), p.getZ(), 74) < (p.getY() <= water + 1 ? 0.45f : 0.6f)) return s;
+        if (top && full && r < 0.4f) return kit.slab.defaultBlockState();
+        // (noise is mostly near a half: over 0.42 is about two blocks in three, over 0.5 half of them)
+        if (clump(p.getX(), p.getY(), p.getZ(), 74) < (p.getY() <= water + 1 ? 0.42f : 0.5f)) return s;
         if (slab) return kit.slab.withPropertiesOf(s);
         if (stair) return kit.stairs.withPropertiesOf(s);
         if (!full) return s.is(Blocks.COBBLESTONE_WALL) ? Blocks.MOSSY_COBBLESTONE_WALL.withPropertiesOf(s) : s;
@@ -302,21 +351,40 @@ final class Ruins {
         return changed;
     }
 
-    /** Villagers, zombie villagers and iron golems of new land that stand in a lake or a ruin: gone, but for those someone named, traded with or built. */
-    static int empty(ServerLevel level, LevelChunk c, List<House> houses) {
-        if (!Lakes.active() || c.getInhabitedTime() > FRESH) return 0;
+    /** The people of a village chunk just painted, now or once they are loaded. */
+    static void people(ServerLevel level, LevelChunk c, List<House> houses) {
+        if (!Lakes.active() || pieces(level, c, null).isEmpty()) return;
+        long key = c.getPos().pack();
+        if (level.areEntitiesLoaded(key)) empty(level, c, houses);
+        else waiting.add(key);
+    }
+
+    static void tick(ServerLevel level) {
+        if (waiting.isEmpty() || level.getServer().getTickCount() % 10 != 0) return;
+        waiting.removeIf(key -> {
+            LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key));
+            if (c == null || !level.areEntitiesLoaded(key)) return false;
+            empty(level, c, houses(level, c));
+            return true;
+        });
+    }
+
+    /** Villagers, zombie villagers and iron golems that stand in a lake or a ruin: gone, but for those someone named, traded with or built. */
+    private static void empty(ServerLevel level, LevelChunk c, List<House> houses) {
         int x0 = c.getPos().getMinBlockX(), z0 = c.getPos().getMinBlockZ(), n = 0;
         for (Mob m : level.getEntitiesOfClass(Mob.class, new AABB(x0, level.getMinY(), z0, x0 + 16, level.getMaxY() + 1, z0 + 16), Ruins::nobodys)) {
             BlockPos at = m.blockPosition();
-            boolean gone = at.getX() >> 4 == c.getPos().x() && at.getZ() >> 4 == c.getPos().z() && water(level, at.getX(), at.getZ()) >= at.getY();
+            if (at.getX() >> 4 != c.getPos().x() || at.getZ() >> 4 != c.getPos().z()) continue;
+            // (in the lake, not in a cave under it)
+            boolean gone = water(level, at.getX(), at.getZ()) >= at.getY() && at.getY() > Lakes.hy.lakes[Lakes.lakeAt(at.getX(), at.getZ())].bed() - 2;
             for (House h : houses) gone |= h.in(at.getX(), at.getZ()) && at.getY() >= h.floor - 1 && at.getY() <= h.box.maxY() + 1;
             if (!gone) continue;
+            if (m instanceof Villager v)   // (a bed or workplace on the dry side is free again)
+                for (var claim : List.of(MemoryModuleType.HOME, MemoryModuleType.JOB_SITE, MemoryModuleType.POTENTIAL_JOB_SITE, MemoryModuleType.MEETING_POINT)) v.releasePoi(claim);
             m.discard();
             n++;
         }
-        for (HangingEntity e : level.getEntitiesOfClass(HangingEntity.class, new AABB(x0, level.getMinY(), z0, x0 + 16, level.getMaxY() + 1, z0 + 16)))
-            for (House h : houses) if (h.in(e.getBlockX(), e.getBlockZ()) && e.getBlockY() >= h.floor && e.getBlockY() <= h.box.maxY()) e.discard();
-        return n;
+        if (n > 0) Watershed.LOG.info("Watershed: chunk {}: {} residents of a village in a lake left out", c.getPos(), n);
     }
 
     private static boolean nobodys(Mob m) {
