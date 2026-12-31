@@ -1,66 +1,72 @@
 package org.erisia.watershed.core;
 
 import java.util.Arrays;
+import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
 /**
- * Structures as higher ground for the routing, so streams bend round them where they can, but never so that they hold
- * water up: raised in a hollow, a village lifted its lake with it, four blocks over the real shore (jrddunbr); raised
- * across a gentle valley, it dammed one that isn't there. Where a raise gives a lake that stands higher than on the real
- * ground, or a new one, the raised patch at it goes back to its real height.
+ * Structures as higher ground for the routing, so streams bend round them where they can, but never so that they change
+ * the lakes: raised in a hollow, a village lifted its lake with it, four blocks over the real shore (jrddunbr); raised
+ * across a gentle valley, it dammed one that isn't there; raised round a deep lake, it made a pit of it, which drains.
+ * Where a raise gives a new lake, a higher one, or loses one, the raised patches at it go back to their real height.
  */
 public final class Raise {
-    /** A lake may stand this much higher than on the real ground (the noise and median of Prep move levels a little). */
+    /** A lake may stand this much higher than on the real ground (the median of Prep moves a rim a little). */
     static final float TOLERANCE = 0.5f;
     static final int ROUNDS = 8;
+    /** Dry cells between a lake and a patch at it (its shallows and rim aren't in its basin). */
+    static final int RIM = 2;
 
-    /** The cells left raised, the cells put back, the lakes still standing higher when the rounds ran out. */
-    public record Result(int raised, int back, int left) {
-    }
-
-    /** What a routing of the cells' present heights gives. */
-    public record Flood(float[] height, float[] filled, Basins basins) {
+    /** The cells left raised, the cells put back, the lakes still changed when the rounds ran out; pass: the routing with
+     *  the cells as they are now. */
+    public record Result(int raised, int back, int left, Offline.Pass pass) {
     }
 
     private Raise() {
     }
 
-    /** Raises the hit cells of c.ground by so many blocks, then takes back the patches that hold a lake up. Changes hit
-     *  to the cells left raised. */
-    public static Result apply(Cells c, boolean[] hit, int by, Supplier<Flood> route) {
-        int n = c.n, nn = n * n, raised = 0, back = 0;
+    /** Raises the hit cells of c.ground by so many blocks, then takes back the patches that change a lake. Changes hit to
+     *  the cells left raised. route: a routing of the cells' present heights. */
+    public static Result apply(Cells c, boolean[] hit, int by, Supplier<Offline.Pass> route) {
+        int nn = c.n * c.n, raised = 0, back = 0;
         for (boolean b : hit) if (b) raised++;
-        if (raised == 0) return new Result(0, 0, 0);
-        float[] real = route.get().filled;
+        Offline.Pass first = route.get();
+        if (raised == 0) return new Result(0, 0, 0, first);
+        Basins real = first.basins();
+        float[] level = new float[real.count + 1];
+        for (int i = 0; i < nn; i++) level[real.label[i]] = Math.max(level[real.label[i]], first.routing().filled[i]);
+        first = null;   // (its routing is 12 bytes a cell)
         for (int i = 0; i < nn; i++) if (hit[i]) c.ground[i] += (short) by;
         for (int round = 0; ; round++) {
-            Flood f = route.get();
-            boolean[] high = new boolean[f.basins.count + 1];
-            int lakes = 0;
+            Offline.Pass f = route.get();
+            Basins now = f.basins();
+            boolean[] known = new boolean[now.count + 1], wrong = new boolean[now.count + 1], kept = new boolean[real.count + 1];
             for (int i = 0; i < nn; i++) {
-                int id = f.basins.label[i];
-                if (id > 0 && !high[id] && f.basins.lake(id) && f.filled[i] > real[i] + TOLERANCE) {
-                    high[id] = true;
-                    lakes++;
-                }
+                int id = now.label[i], was = real.label[i];
+                if (!now.lake(id) || !real.lake(was)) continue;
+                known[id] = true;
+                kept[was] = true;
+                if (f.routing().filled[i] > level[was] + TOLERANCE) wrong[id] = true;
             }
-            if (lakes == 0 || round == ROUNDS) return new Result(raised - back, back, lakes);
-            int took = takeBack(c, hit, by, f, high);
-            if (took == 0) return new Result(raised - back, back, lakes);
+            int lakes = 0;
+            for (int id = 1; id <= now.count; id++) if (now.lake(id) && (wrong[id] |= !known[id])) lakes++;
+            for (int id = 1; id <= real.count; id++) if (real.lake(id) && !kept[id]) lakes++;
+            int took = lakes == 0 || round == ROUNDS ? 0 : takeBack(c, hit, by, f, i -> wrong[now.label[i]] || real.lake(real.label[i]) && !kept[real.label[i]]);
+            if (took == 0) return new Result(raised - back, back, lakes, f);
             back += took;
         }
     }
 
-    /** The raised patches in or at the lakes marked high (their shallows and a cell's rim counted) back to their real height. */
-    private static int takeBack(Cells c, boolean[] hit, int by, Flood f, boolean[] high) {
+    /** The raised patches in or at the changed lakes back to their real height. */
+    private static int takeBack(Cells c, boolean[] hit, int by, Offline.Pass f, IntPredicate changed) {
         int n = c.n, nn = n * n, took = 0;
-        boolean[] seen = new boolean[nn];
+        byte[] dry = new byte[nn];   // 0: not reached; 1 + the dry cells since the water
         int[] q = new int[1024];
         int head = 0, tail = 0;
         for (int i = 0; i < nn; i++)
-            if (high[f.basins.label[i]]) {
+            if (changed.test(i)) {
                 if (tail == q.length) q = Arrays.copyOf(q, tail * 2);
-                seen[i] = true;
+                dry[i] = 1;
                 q[tail++] = i;
             }
         while (head < tail) {
@@ -70,16 +76,18 @@ public final class Raise {
                 hit[i] = false;
                 c.ground[i] -= (short) by;
                 took++;
-            } else if (!(f.filled[i] > f.height[i])) continue;   // (the rim: reached, not crossed)
+            }
             for (int dz = -1; dz <= 1; dz++)
                 for (int dx = -1; dx <= 1; dx++) {
                     int x = i % n + dx, z = i / n + dz;
                     if (x < 0 || z < 0 || x >= n || z >= n) continue;
                     int j = z * n + x;
                     // (from a patch only on over the patch: dry ground past it isn't the lake's)
-                    if (seen[j] || patch && !hit[j]) continue;
+                    if (dry[j] != 0 || patch && !hit[j]) continue;
+                    int d = hit[j] || f.routing().filled[j] > f.prep().height[j] ? 1 : dry[i] + 1;
+                    if (d > 1 + RIM) continue;
                     if (tail == q.length) q = Arrays.copyOf(q, tail * 2);
-                    seen[j] = true;
+                    dry[j] = (byte) d;
                     q[tail++] = j;
                 }
         }

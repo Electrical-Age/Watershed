@@ -159,33 +159,24 @@ public final class Offline {
         return run(c, table, watery, rift, seed, null, 0, log);
     }
 
-    /** ... with the cells of raise (a structure's; null: none) as so many blocks higher ground, where that holds no lake up. */
+    /** ... with the cells of raise (a structure's; null: none) as so many blocks higher ground, where that changes no lake (Raise). */
     public static Result run(Cells c, Climate.BiomeClimate[] table, boolean[] watery, Set<Long> rift, long seed, boolean[] raise, int by,
                              java.util.function.Consumer<String> log) {
         long t = System.currentTimeMillis();
         Climate cl = new Climate(c, table, seed);
         log.accept("climate " + (System.currentTimeMillis() - t) + " ms");
-        if (raise != null) {
-            t = System.currentTimeMillis();
-            Raise.Result u = Raise.apply(c, raise, by, () -> {
-                Prep p = new Prep(c, watery, rift);
-                Routing r = route(c, p, cl);
-                if (new Basins(p.height, r.filled, p.outlet, c.n).swallowHoles(p.height, p.outlet) > 0) r = route(c, p, cl);
-                return new Raise.Flood(p.height, r.filled, new Basins(p.height, r.filled, p.outlet, c.n));
-            });
-            log.accept("structures " + (System.currentTimeMillis() - t) + " ms: " + u.raised() + " cells raised " + by + ", " + u.back()
-                + " not (they'd hold a lake up), " + u.left() + " lakes still held up");
+        t = System.currentTimeMillis();
+        Pass a;
+        if (raise == null) a = pass(c, watery, rift, cl.runoff);
+        else {
+            Raise.Result u = Raise.apply(c, raise, by, () -> pass(c, watery, rift, cl.runoff));
+            a = u.pass();
+            log.accept("structures: " + u.raised() + " cells raised " + by + ", " + u.back() + " not (they'd change a lake), " + u.left() + " lakes still changed");
         }
-        t = System.currentTimeMillis();
-        Prep p = new Prep(c, watery, rift);
-        log.accept("prep " + (System.currentTimeMillis() - t) + " ms");
-        t = System.currentTimeMillis();
-        Routing r = route(c, p, cl);
-        Basins b = new Basins(p.height, r.filled, p.outlet, c.n);
-        int holes = b.swallowHoles(p.height, p.outlet);
-        r = route(c, p, cl);
-        b = new Basins(p.height, r.filled, p.outlet, c.n);
-        log.accept("routing x2 " + (System.currentTimeMillis() - t) + " ms, " + holes + " swallow holes, " + b.count + " basins");
+        Prep p = a.prep();
+        Routing r = a.routing();
+        Basins b = a.basins();
+        log.accept("routing " + (System.currentTimeMillis() - t) + " ms, " + a.holes() + " swallow holes, " + b.count + " basins");
         t = System.currentTimeMillis();
         NetCells net = NetCells.classify(c, p, r, b, frozen(c, table));
         log.accept("classify " + (System.currentTimeMillis() - t) + " ms: " + net.lakeKeys.length + " lake cells, " + net.marshKeys.length
@@ -193,8 +184,20 @@ public final class Offline {
         return new Result(cl, p, r, b, net);
     }
 
-    private static Routing route(Cells c, Prep p, Climate cl) {
-        return new Routing(p.height, p.outlet, cl.runoff, c.n, c.n, Cells.CELL, Hydro.magnify());
+    /** The cells' present heights prepared and routed, the pits drained (holes: how many) and routed again. */
+    public record Pass(Prep prep, Routing routing, Basins basins, int holes) {
+    }
+
+    static Pass pass(Cells c, boolean[] watery, Set<Long> rift, float[] runoff) {
+        Prep p = new Prep(c, watery, rift);
+        Routing r = new Routing(p.height, p.outlet, runoff, c.n, c.n, Cells.CELL, Hydro.magnify());
+        Basins b = new Basins(p.height, r.filled, p.outlet, c.n);
+        int holes = b.swallowHoles(p.height, p.outlet);
+        if (holes > 0) {
+            r = new Routing(p.height, p.outlet, runoff, c.n, c.n, Cells.CELL, Hydro.magnify());
+            b = new Basins(p.height, r.filled, p.outlet, c.n);
+        }
+        return new Pass(p, r, b, holes);
     }
 
     /**
