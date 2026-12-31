@@ -3,6 +3,10 @@ package org.erisia.watershed;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.visitors.CollectFields;
+import net.minecraft.nbt.visitors.FieldSelector;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.StructureTags;
@@ -32,6 +36,7 @@ import net.minecraft.world.level.levelgen.structure.pools.FeaturePoolElement;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.Tags;
+import org.erisia.watershed.core.Cells;
 import org.erisia.watershed.core.Hash;
 import org.erisia.watershed.core.RuinShape;
 
@@ -45,6 +50,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Villages a lake reaches into, when their land is new (Baughn 1588280245188960420, 1588285409580810242): the houses standing
@@ -58,9 +64,10 @@ final class Ruins {
     static final long FRESH = 200;
     /** Narrower pieces are lamp posts and the marks villagers and animals come from, not houses. */
     static final int HOUSE = 4;
-    /** By start chunk: was the village new when its first chunk was painted (world/watershed/villages.txt)? */
+    /** By start chunk: is it a village with a lake in it that was new when its first chunk was painted (world/watershed/villages.txt)? */
     static final Map<Long, Boolean> villages = new HashMap<>();
-    /** Painted village chunks whose people aren't loaded yet: they come from disk some ticks after the chunk. */
+    /** Painted village chunks whose people aren't loaded yet: they come from disk some ticks after the chunk (not kept
+     *  over a restart in those ticks: they stay then). */
     static final Set<Long> waiting = new HashSet<>();
     /** Its rubble lies this far round a house. */
     static final int SPILL = 2;
@@ -91,9 +98,14 @@ final class Ruins {
     private Ruins() {
     }
 
-    static boolean in(List<House> houses, int x, int z) {
-        for (House h : houses) if (h.in(x, z)) return true;
+    static boolean in(List<BoundingBox> boxes, int x, int z) {
+        for (BoundingBox b : boxes) if (x >= b.minX() && x <= b.maxX() && z >= b.minZ() && z <= b.maxZ()) return true;
         return false;
+    }
+
+    /** The houses, lamp posts and the like of new villages reaching into this chunk, whole or not. */
+    static List<BoundingBox> boxes(ServerLevel level, LevelChunk c) {
+        return Lakes.active() ? pieces(level, c, StructureTemplatePool.Projection.RIGID).stream().map(PoolElementStructurePiece::getBoundingBox).toList() : List.of();
     }
 
     /** The highest block of water over the column in the lake's mean state, or MIN_VALUE: no lake there. */
@@ -105,21 +117,15 @@ final class Ruins {
     static void load(Path dir) throws IOException {
         villages.clear();
         waiting.clear();
+        // (nothing painted: the land starts afresh, whatever was settled before)
+        if (!Files.exists(dir.resolve("painted.txt"))) Files.deleteIfExists(dir.resolve("villages.txt"));
         Watershed.readLines(dir.resolve("villages.txt"), f -> villages.put(Long.parseLong(f[0]), f[1].equals("1")));
     }
 
-    /** Is all of the village new: none of it painted before now, nor known to players as far as it is loaded? */
+    /** Has the village a lake in it, and is all of it new: none of it painted before now, nor known to players? */
     private static boolean fresh(ServerLevel level, LevelChunk c, StructureStart st) {
         return villages.computeIfAbsent(st.getChunkPos().pack(), key -> {
-            BoundingBox b = st.getBoundingBox();
-            boolean fresh = true;
-            for (int cx = b.minX() >> 4; cx <= b.maxX() >> 4; cx++)
-                for (int cz = b.minZ() >> 4; cz <= b.maxZ() >> 4; cz++) {
-                    if (cx == c.getPos().x() && cz == c.getPos().z()) continue;
-                    LevelChunk o = level.getChunkSource().getChunkNow(cx, cz);
-                    fresh &= !Watershed.painted.contains(ChunkPos.pack(cx, cz)) && (o == null || o.getInhabitedTime() <= FRESH);
-                }
-            fresh &= c.getInhabitedTime() <= FRESH;
+            boolean fresh = lake(st.getBoundingBox()) && unknown(level, c, st.getBoundingBox());
             try {
                 Files.writeString(Watershed.dir.resolve("villages.txt"), key + " " + (fresh ? 1 : 0) + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             } catch (IOException ex) {
@@ -127,6 +133,33 @@ final class Ruins {
             }
             return fresh;
         });
+    }
+
+    private static boolean lake(BoundingBox b) {
+        for (int x = b.minX(); x <= b.maxX(); x += Cells.CELL)
+            for (int z = b.minZ(); z <= b.maxZ(); z += Cells.CELL) if (Lakes.lakeAt(x, z) >= 0) return true;
+        return false;
+    }
+
+    /** The chunks that aren't loaded are asked for on disk, all at once (once per village with a lake). */
+    private static boolean unknown(ServerLevel level, LevelChunk c, BoundingBox b) {
+        List<CompletableFuture<Boolean>> known = new ArrayList<>();
+        for (int cx = b.minX() >> 4; cx <= b.maxX() >> 4; cx++)
+            for (int cz = b.minZ() >> 4; cz <= b.maxZ() >> 4; cz++) {
+                boolean here = cx == c.getPos().x() && cz == c.getPos().z();
+                if (!here && Watershed.painted.contains(ChunkPos.pack(cx, cz))) return false;
+                LevelChunk o = here ? c : level.getChunkSource().getChunkNow(cx, cz);
+                if (o != null) {
+                    if (o.getInhabitedTime() > FRESH) return false;
+                    continue;
+                }
+                CollectFields f = new CollectFields(new FieldSelector(LongTag.TYPE, "InhabitedTime"));
+                known.add(level.getChunkSource().chunkMap.chunkScanner().scanChunk(new ChunkPos(cx, cz), f)
+                    .handle((v, ex) -> ex != null || f.getResult() instanceof CompoundTag t && t.getLongOr("InhabitedTime", 0) > FRESH));
+            }
+        boolean any = false;
+        for (var k : known) any |= k.join();
+        return !any;
     }
 
     /** The pieces of new villages reaching into this chunk that were placed so: RIGID, houses; TERRAIN_MATCHING, streets; null, either. */
@@ -353,7 +386,7 @@ final class Ruins {
 
     /** The people of a village chunk just painted, now or once they are loaded. */
     static void people(ServerLevel level, LevelChunk c, List<House> houses) {
-        if (!Lakes.active() || pieces(level, c, null).isEmpty()) return;
+        if (!Lakes.active() || c.getInhabitedTime() > FRESH || pieces(level, c, null).isEmpty()) return;
         long key = c.getPos().pack();
         if (level.areEntitiesLoaded(key)) empty(level, c, houses);
         else waiting.add(key);
@@ -364,7 +397,11 @@ final class Ruins {
         waiting.removeIf(key -> {
             LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key));
             if (c == null || !level.areEntitiesLoaded(key)) return false;
-            empty(level, c, houses(level, c));
+            try {
+                empty(level, c, houses(level, c));
+            } catch (RuntimeException | StackOverflowError | LinkageError ex) {
+                Watershed.tickFailed("a village's people", key, ex);
+            }
             return true;
         });
     }

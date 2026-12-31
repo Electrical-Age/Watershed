@@ -215,7 +215,7 @@ final class Shaper {
      * so the trunk runs diagonally over the stream (Baughn's idea); other trees are taken out (Lakes.clearTree, wild
      * leaves only, so player builds stay). Returns the column's top after it.
      */
-    static int untree(ServerLevel level, Network net, int x, int z, int top) {
+    static int untree(ServerLevel level, Network net, int x, int z, int top, java.util.List<net.minecraft.world.level.levelgen.structure.BoundingBox> keep) {
         BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos(x, top, z);
         if (!Lakes.woody(level.getBlockState(p))) return top;
         int g = top;
@@ -224,7 +224,7 @@ final class Shaper {
         // a trunk standing here leans aside if it can; else (a trunk, or a branch or cap over the column from a tree
         // rooted elsewhere: cherries, dark oaks, huge mushrooms) the whole tree goes
         if (!ground.isAir() && ground.getFluidState().isEmpty() && lean(level, net, x, g, z, top)) return g;
-        Lakes.clearTree(level, new BlockPos(x, top, z), List.of());
+        Lakes.clearTree(level, new BlockPos(x, top, z), keep);
         int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
         return Lakes.woody(level.getBlockState(p.set(x, h, z))) ? top : Watershed.ground(level, x, z, h);
     }

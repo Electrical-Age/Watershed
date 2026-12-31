@@ -637,6 +637,7 @@ public final class Watershed {
         // structures' pieces (AdventurAgent: a modded town's plaza between its pieces got wet; now only where a river has no way round)
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
         for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
+        List<net.minecraft.world.level.levelgen.structure.BoundingBox> houses = Ruins.boxes(level, c);
         int changed = 0, skipped = 0;
         t1 = System.nanoTime();
         for (int x = x0; x < x0 + 16; x++)
@@ -680,7 +681,7 @@ public final class Watershed {
                 Shaper.Bed pb = Shaper.bedAt(segs, x, z);
                 if (pb == null) continue;
                 int top0 = top;
-                top = Shaper.untree(level, network, x, z, top);   // (a tree on the stream's line: leaned aside or taken out)
+                top = Shaper.untree(level, network, x, z, top, houses);   // (a tree on the stream's line: leaned aside or taken out)
                 // (a tree's old top, or the compute's ground under a tree, differs from the ground now: Shaper.shape)
                 int yb = Shaper.shape(level, x, z, top, pb, top != top0 || treeTop(level, x, z, top));
                 if (yb == Integer.MIN_VALUE) {
@@ -701,7 +702,7 @@ public final class Watershed {
         List<Ruins.House> ruins = Ruins.houses(level, c);
         int ruined = Ruins.ruin(level, c, ruins);
         changed += ruined;
-        if (Lakes.active()) Lakes.syncChunk(level, c, true, ruins);
+        if (Lakes.active()) Lakes.syncChunk(level, c, true, houses);
         changed += Ruins.lanes(level, c);
         Ruins.people(level, c, ruins);
         if (ruined > 0) LOG.info("Watershed: a village in a lake at chunk {} (houses {}): {} blocks ruined", c.getPos(),
