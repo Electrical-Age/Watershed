@@ -145,7 +145,7 @@ public final class Detour {
     }
 
     private Way run(int start, int y) {
-        int first = node(start, y), at = first, level = y, lookedAll = 0;
+        int first = node(start, y), at = first, level = y, lookedAll = 0, around = 0;   // (around: columns more to keep in sight, which the limit allows)
         List<Integer> path = new ArrayList<>(List.of(first));
         ArrayDeque<Integer> froms = new ArrayDeque<>();   // (where each leg of the path began, and the water left for it)
         while (true) {
@@ -226,13 +226,17 @@ public final class Detour {
                 continue;
             }
             List<Integer> leg = leg(prev, at, hit);
-            if (leg.stream().anyMatch(this::hidden)) leg = clear(at, hit, level, dist.keySet(), leg);
+            if (leg.stream().anyMatch(this::hidden)) {
+                int plain = leg.size();
+                leg = clear(at, hit, level, dist.keySet(), leg);
+                around += Math.max(0, leg.size() - plain);
+            }
             for (int k = leg.size() - 1; k >= 0; k--) {
                 int before = path.indexOf(leg.get(k));
                 if (before >= 0) path.subList(before + 1, path.size()).clear();   // (a pit filled up to where the water had come from)
                 else path.add(leg.get(k));
             }
-            if (path.stream().filter(n -> !land.bed(column(n)) && !pond.containsKey(n)).count() > MAX_WAY) return none("too long a bed");
+            if (path.stream().filter(n -> !land.bed(column(n)) && !pond.containsKey(n)).count() > MAX_WAY + around) return none("too long a bed");
             End end = end(column(hit), floor(hit));
             if (end != null) return new Way(end, path.stream().map(n -> new Step(column(n), floor(n), level(n))).toList(), pools(pond), seen, "");
             froms.push(at);
