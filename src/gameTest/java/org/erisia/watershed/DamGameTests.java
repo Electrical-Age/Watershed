@@ -544,8 +544,13 @@ final class DamGameTests {
         p.run();
         p.check(p.level.getBlockState(kelp).is(Blocks.KELP) && p.level.getBlockState(bucket).is(Registry.STREAM_POOL.get()), "kelp stays, a bucket's water is the pond's: " + p.why(bucket));
         p.check(p.level.getBlockState(pole).is(Blocks.OAK_PLANKS), "the plank stays in the pond");
+        BlockPos pad = BlockPos.ZERO;
+        for (var c : p.only().claims.entrySet()) if (c.getValue().cell().state().is(Registry.STREAM_POOL.get()) && p.level.getBlockState(c.getKey().above()).isAir()) pad = c.getKey().above();
+        p.check(pad != BlockPos.ZERO, "room for a lily pad");
+        p.set(pad, Blocks.LILY_PAD);
         p.gone(wall);
         p.run();
+        p.check(p.level.getBlockState(pad).isAir(), "no lily pad in the air");
         p.check(p.level.getBlockState(pole).is(Blocks.OAK_PLANKS), "and without it");
         p.set(pole, Blocks.AIR);
         p.asBefore("the dam and the plank gone");

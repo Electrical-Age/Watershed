@@ -355,4 +355,21 @@ class DetourTest {
         assertEquals(End.HOME, w.end(), w.why());
         assertEquals(67, level(w, at(D, D)));
     }
+
+    /** A dip beside the stream fills and is part of the pond from then on. */
+    @Test
+    void aDipBesideTheStream() {
+        Plain shut = Plain.valley(90);
+        shut.set(D - 1, D + 1, 63);
+        var none = find(shut);
+        assertEquals(End.NONE, none.end());
+        assertEquals(7, none.pond().size(), "the pond stands");
+        Plain p = Plain.valley(68);
+        p.set(D - 1, D + 1, 63);
+        p.set(D - 3, D + 1, 65);
+        for (int y = 63; y < 66; y++) p.cell(D - 3, y, D + 2, true);   // (and a hollow under a roof behind a sill)
+        var w = find(p);
+        assertEquals(End.HOME, w.end(), w.why());
+        assertEquals(68, level(w, at(D, D)));
+    }
 }

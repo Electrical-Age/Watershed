@@ -197,16 +197,25 @@ public final class Detour {
                 if (shut >= 0) return none("a structure at ", shut);
                 if (frail >= 0) return none("something water would wash away at ", frail);
                 // (a hollow under a cover that filled up to where the water fell in: that runs on from there)
-                while (!froms.isEmpty() && (!path.contains(froms.peek()) || level >= level(froms.peek()) && dist.containsKey(froms.peek()))) froms.pop();
-                if (!froms.isEmpty() && level >= level(froms.peek())) {
-                    at = froms.pop();
+                // (one in the open is one pond with that water by then)
+                boolean back = false;
+                while (!back && !froms.isEmpty()) {
+                    int from = froms.peek();
+                    if (path.contains(from)) {
+                        if (level < level(from)) break;
+                        back = !dist.containsKey(from);
+                        at = from;
+                        path.subList(path.indexOf(at) + 1, path.size()).clear();
+                    }
+                    froms.pop();
+                }
+                if (back) {
                     level = level(at);
-                    path.subList(path.indexOf(at) + 1, path.size()).clear();
                     continue;
                 }
                 if (at == first) closed = new HashMap<>(pond);
                 level++;
-                for (int n : dist.keySet()) pond.put(n, level);
+                for (int n : dist.keySet()) pond.merge(n, level, Math::max);
                 if (level - floor(at) > MAX_RISE || pond.size() > MAX_POND) return none("too large a pond");
                 continue;
             }
