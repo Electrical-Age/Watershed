@@ -174,7 +174,7 @@ public final class Detour {
                     return none("too far");
                 }
                 for (int n : new int[]{i + 1, i - 1, i + size, i - size}) {
-                    if (!land.known(n)) return Way.undecided(seen, "land that isn't there");
+                    if (!land.known(n)) return Way.undecided(seen, "land that isn't there, or where time stands still, at " + land.name(n));
                     if (f < level && land.frail(n, level)) frail = n;
                     for (int fn : enter(i, f, cap, n, level)) {
                         if (land.shut(n)) {   // (over its ground the water could only stand, and then run in)

@@ -194,6 +194,8 @@ final class Dams {
         /** The columns where a change may change the water's way (since this start's first plan). */
         Set<Long> seen = Set.of();
         private Set<Long> watched = Set.of();
+        /** What an open one waits for. */
+        private String waits = "";
 
         Dam(int id, String by, long time, List<BlockPos> blocks, Detour.End end, Cut cut, Map<BlockPos, Claim> claims) {
             this.id = id;
@@ -212,7 +214,7 @@ final class Dams {
                 case OTHER -> "runs into other water";
                 case NONE -> "no way out";
                 case UNKNOWN -> "not decided yet";
-            } + ", pond of " + ponds + " columns, " + claims.size() + " blocks, " + dry.size() + " segments dry" + (fed ? "" : "; no water reaches it");
+            } + ", pond of " + ponds + " columns, " + claims.size() + " blocks, " + dry.size() + " segments dry" + (fed ? "" : "; no water reaches it") + (open && !waits.isEmpty() ? "; waits for " + waits : "");
         }
     }
 
@@ -541,7 +543,7 @@ final class Dams {
         int start = land.start();
         if (start < 0) return "No stream above the dam.";
         Detour.Way way = StasisCompat.landRunning(level, pos) ? Detour.find(land, DamLand.SIZE, start, land.bedLevel(start))
-            : Detour.Way.undecided(Set.of(), "time stands still");
+            : Detour.Way.undecided(Set.of(), "time to run there");
         if (isNew) {
             d = new Dam(data.next++, by, level.getGameTime(), List.copyOf(land.blocks), Detour.End.UNKNOWN,
                 new Cut(land.here, land.cx, land.cz, Optional.empty(), Optional.empty()), Map.of());
@@ -552,6 +554,7 @@ final class Dams {
         d.seen = new HashSet<>();
         for (int i : way.seen()) d.seen.add(column(land.x(i), land.z(i)));
         d.open = way.end() == Detour.End.UNKNOWN;
+        d.waits = way.why();
         data.setDirty();
         if (d.open) {
             watch(d);
