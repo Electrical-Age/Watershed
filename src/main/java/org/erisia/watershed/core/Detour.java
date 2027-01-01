@@ -181,9 +181,9 @@ public final class Detour {
                             if (fn < level) shut = n;
                             continue;
                         }
-                        // (a fall with ground behind it looks better than one past a hollow)
+                        // (a fall with ground behind it looks better than one past a hollow; out of a pipe it is fine)
                         int next = node(n, fn), to = Math.min(level, f), ln = level(next);
-                        double d = top[0] + (land.bed(n) ? 0.5 : 1) + (ln < to && !land.solid(i, ln + 1, to) ? HOLLOW : 0);
+                        double d = top[0] + (land.bed(n) ? 0.5 : 1) + (ln < to && !pipe(i, f + 1) && !land.solid(i, ln + 1, to) ? HOLLOW : 0);
                         if (d < dist.getOrDefault(next, Double.MAX_VALUE)) {
                             dist.put(next, d);
                             prev.put(next, from);

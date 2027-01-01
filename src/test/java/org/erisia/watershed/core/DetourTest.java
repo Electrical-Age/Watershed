@@ -372,4 +372,20 @@ class DetourTest {
         assertEquals(End.HOME, w.end(), w.why());
         assertEquals(68, level(w, at(D, D)));
     }
+
+    /** A pipe that sticks out over a drop is as good a way as the one round the dam that is a few steps longer. */
+    @Test
+    void outOfAPipeOverADrop() {
+        Plain p = Plain.valley(80);
+        for (int x = 0; x < N; x++) for (int z = D + 1; z < D + 9; z++) p.set(x, z, x == D && z != D + 7 ? 80 : x > D ? 60 : 64);
+        for (int x = D + 1; x < N; x++) p.set(x, D, 60);
+        for (int x = D; x < D + 3; x++) {
+            p.cells.put(65L << 32 | at(x, D + 2), true);
+            p.pipes.put(65L << 32 | at(x, D + 2), true);
+        }
+        p.cells.put(64L << 32 | at(D + 1, D), false);
+        var w = find(p);
+        assertEquals(End.HOME, w.end(), w.why());
+        assertTrue(passes(w, at(D + 2, D + 2)), "through the pipe");
+    }
 }
