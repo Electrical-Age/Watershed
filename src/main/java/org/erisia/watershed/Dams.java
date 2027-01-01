@@ -296,6 +296,10 @@ final class Dams {
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.level.block.BreakBlockEvent.class, e -> {
             if (touched(e.getLevel(), e.getPos())) broken.add(e.getPos().immutable());
         });
+        // (a spring's trickle beside a pond made sources of its own, and they stayed when the pond went)
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.level.block.CreateFluidSourceEvent.class, e -> {
+            if (e.getState().is(Registry.STREAM_POOL.get())) e.setCanConvert(false);
+        });
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> tick(e.getServer().overworld(), e.getServer().getTickCount()));
         NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, e -> reset());
     }

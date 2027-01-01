@@ -59,6 +59,8 @@ final class DamGameTests {
         TESTS.put("wide", DamGameTests::wide);
         TESTS.put("unpainted_land_waits", DamGameTests::unpaintedLandWaits);
         TESTS.put("turned_off", DamGameTests::turnedOff);
+        TESTS.put("over_a_fall", DamGameTests::overAFall);
+        TESTS.put("a_trickle_into_a_pond", DamGameTests::aTrickleIntoAPond);
     }
 
     @SubscribeEvent
@@ -456,6 +458,45 @@ final class DamGameTests {
         p.gone(wall);
         p.run();
         p.asBefore("the dam gone");
+    }
+
+    /** An embankment built over a fall without filling it: the stream is held back above the fall, not in what is shut in there. */
+    private static void overAFall(Plot p) {
+        int x = 64, top = p.bed(x) + 2;
+        List<BlockPos> wall = new ArrayList<>();
+        for (int dx = 0; dx <= 2; dx++)
+            for (int z = MID - 4; z <= MID + 4; z++)
+                for (int y = p.bed(x) + 1; y <= top; y++) {
+                    BlockPos b = p.at(x + dx, y, z);
+                    if (p.level.getBlockState(b).is(Registry.STREAM_FALL.get())) continue;
+                    p.place(b, Blocks.STONE_BRICKS);
+                    wall.add(b);
+                }
+        p.check(p.state(x, p.bed(x) + 1, MID).is(Registry.STREAM_FALL.get()), "the fall is still there");
+        var built = p.now(wall);
+        p.run();
+        p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
+        p.check(p.state(x - 1, top, MID).is(Registry.STREAM_POOL.get()), "a pond to the brim: " + p.only().describe());
+        p.sound(built);
+        p.restart();
+        p.gone(wall);
+        p.run();
+        p.asBefore("the dam gone");
+    }
+
+    /** Running water between two ponds' cells makes no source, which would stay when they go; between two real sources it does. */
+    private static void aTrickleIntoAPond(Plot p) {
+        BlockPos at = p.at(20, Y + 20, 20);
+        for (boolean pond : new boolean[]{true, false}) {
+            BlockState beside = pond ? Registry.STREAM_POOL.get().defaultBlockState() : Blocks.WATER.defaultBlockState();
+            p.level.setBlock(at.below(), Blocks.STONE.defaultBlockState(), 2 | 16);
+            p.level.setBlock(at.east(), beside, 2 | 16);
+            p.level.setBlock(at.west(), beside, 2 | 16);
+            p.level.setBlock(at, Blocks.WATER.defaultBlockState().setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 1), 2 | 16);
+            p.level.getFluidState(at).tick(p.level, at, p.level.getBlockState(at));
+            p.check(p.level.getFluidState(at).isSource() != pond, (pond ? "pond" : "sources") + ": " + p.level.getBlockState(at));
+        }
+        for (BlockPos b : List.of(at, at.east(), at.west(), at.below())) p.level.setBlock(b, Blocks.AIR.defaultBlockState(), 2 | 16);
     }
 
     private static void noWayThenACulvert(Plot p) {

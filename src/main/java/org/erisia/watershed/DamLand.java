@@ -269,9 +269,31 @@ public final class DamLand implements Detour.Land {
 
     /** The column of the stream just above the dam, or -1. */
     int start() {
-        int start = -1;
-        for (int i = 0; i < owner.length; i++) if (owner[i] != null && above(i) && (start < 0 || away(i) < away(start))) start = i;
-        return start;
+        Set<Integer> lidded = new HashSet<>();
+        while (true) {
+            int start = -1;
+            for (int i = 0; i < owner.length; i++) if (owner[i] != null && above(i) && !lidded.contains(i) && (start < 0 || away(i) < away(start))) start = i;
+            if (start < 0 || !lidded.addAll(lidded(start))) return start;
+        }
+    }
+
+    /** The stream's columns that water from further up no longer gets to, if i is one: a fall with something built over it, which the
+     *  dam left standing. Else none. */
+    private Set<Integer> lidded(int i) {
+        ArrayDeque<Integer> q = new ArrayDeque<>(List.of(i));
+        Set<Integer> seen = new HashSet<>(Set.of(i));
+        boolean lid = false;
+        while (!q.isEmpty()) {
+            int c = q.poll();
+            if (away(c) > away(i) + REACH) return Set.of();
+            for (int n : new int[]{c + 1, c - 1, c + SIZE, c - SIZE}) {
+                if (!above(n)) continue;
+                int y = bedLevel(n) + 1;
+                if (y > bedLevel(c) + 1 && !open(c, y) && (placed.contains(pos(c, y)) || !natural(state(c, y)))) lid = true;
+                else if (seen.add(n)) q.add(n);
+            }
+        }
+        return lid ? seen : Set.of();
     }
 
     // --- Detour.Land ---------------------------------------------------------------------------------------------------
