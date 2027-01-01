@@ -30,6 +30,13 @@ public final class WatershedClient {
             e.registerModel(StreamBedModel.ID, StreamBedModel.Unbaked.CODEC);
             e.registerModel(StreamFallModel.ID, StreamFallModel.Unbaked.CODEC);
         });
+        // (by its id: tags aren't read yet when models are)
+        modBus.addListener(net.neoforged.neoforge.client.event.ModelEvent.ModifyBakingResult.class, e ->
+            net.minecraft.core.registries.BuiltInRegistries.BLOCK.getOptional(net.minecraft.resources.Identifier.fromNamespaceAndPath("trainmod", "culvert")).ifPresent(culvert -> {
+                var water = e.getMaterialBaker().get(new net.minecraft.client.resources.model.sprite.Material(net.minecraft.resources.Identifier.withDefaultNamespace("block/water_still")), () -> "watershed:pipe_water");
+                for (var s : culvert.getStateDefinition().getPossibleStates())
+                    e.getBakingResult().blockStateModels().computeIfPresent(s, (k, m) -> new PipeWater(m, s.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_AXIS), water));
+            }));
         // tint 0: the ground's own (a grass top's green: the only tinted ground block it replaces); tint 1: the biome's water;
         // tint 2: the floor's shade by the biome (floorShade); tint 3: a lily pad's green
         modBus.addListener(RegisterColorHandlersEvent.BlockTintSources.class, e -> e.register(java.util.List.of(

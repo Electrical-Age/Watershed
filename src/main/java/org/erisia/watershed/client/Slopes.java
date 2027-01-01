@@ -29,7 +29,7 @@ final class Slopes {
     static final TagKey<Block> SLOPING = TagKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath(Watershed.MODID, "slopes_into_the_next_block"));
     /** How far such a block draws, and the water's height over the slope. */
     private static final int REACH = 2;
-    private static final float OVER = 1 / 16f;
+    static final float OVER = 1 / 16f;
     /** Corners of the cell's pixels along each side. */
     private static final int N = 17;
 
@@ -93,17 +93,12 @@ final class Slopes {
         return h[x * N + z];
     }
 
-    /** Is pixel (px, pz) under the slope? */
-    static boolean covers(float[] h, int px, int pz) {
-        return Math.max(Math.max(at(h, px, pz), at(h, px + 1, pz)), Math.max(at(h, px, pz + 1), at(h, px + 1, pz + 1))) > 0.02f;
-    }
-
-    /** The water over the slope at pixel (px, pz); base: the cell's floor in the block the quads are drawn for. */
-    static void water(MutableQuad q, QuadCollection.Builder qb, Material.Baked water, float[] h, int px, int pz, float base) {
+    /** The water over the slope at pixel (px, pz). */
+    static void water(MutableQuad q, QuadCollection.Builder qb, Material.Baked water, float[] h, int px, int pz) {
         q.reset().setSprite(water, Transparency.TRANSLUCENT).setTintIndex(StreamBedModel.TINT_WATER).setColor(0xFFD4D4D4);
         q.setCubeFace(Direction.UP, px / 16f, 0, pz / 16f, (px + 1) / 16f, 0, (pz + 1) / 16f);
         q.bakeUvsFromPosition();
-        for (int i = 0; i < 4; i++) q.setY(i, base + OVER + at(h, Math.round(q.x(i) * 16), Math.round(q.z(i) * 16)));
+        for (int i = 0; i < 4; i++) q.setY(i, OVER + at(h, Math.round(q.x(i) * 16), Math.round(q.z(i) * 16)));
         q.setAmbientOcclusion(false);
         q.setShadeOverride(Direction.UP);
         qb.addUnculledFace(q.toBakedQuad());

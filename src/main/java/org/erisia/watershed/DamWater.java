@@ -90,7 +90,9 @@ final class DamWater {
             line.add(segment(from, to, width));
             from = to;
         }
-        line.add(segment(from, middle(path.getLast().column()), width));
+        int last = path.getLast().column();
+        float[] to = middle(last), on = land.bedLevel(last) == DamLand.NO_BED ? null : onLine(last, width);
+        line.add(segment(from, on == null ? to : on, width));
         Set<Integer> onPath = new HashSet<>();
         for (var s : path) onPath.add(s.column());
         Set<Integer> still = new HashSet<>();
@@ -109,7 +111,9 @@ final class DamWater {
                     int n = i + dz * DamLand.SIZE + dx, a = i % DamLand.SIZE + dx, b = i / DamLand.SIZE + dz;
                     if (a < 1 || b < 1 || a >= DamLand.SIZE - 1 || b >= DamLand.SIZE - 1 || laid.containsKey(n) || onPath.contains(n) || still.contains(n)) continue;
                     double d = Math.min(line.get(k).distance(land.x(n) + 0.5, land.z(n) + 0.5), line.get(Math.max(0, k - 1)).distance(land.x(n) + 0.5, land.z(n) + 0.5));
-                    if (d > width / 2 || !beside(n, lv)) continue;
+                    // (the old bed's columns where the new line runs into its water)
+                    boolean old = k == path.size() - 1 && on != null && land.goal(n, lv);
+                    if (d > width / 2 || !old && !beside(n, lv)) continue;
                     int over = in != null && before > lv && laid.getOrDefault(next(n, in), lv) == before ? before : lv;
                     column(n, lv, over, in, line, width, laid);
                 }
@@ -145,6 +149,9 @@ final class DamWater {
             if (over - y >= 2 || Shaper.rocky(ground) || ground.is(BlockTags.SNOW) || ground.is(BlockTags.ICE)) ground = Blocks.GRAVEL.defaultBlockState();
             set(b, Registry.STREAM_BED.get().defaultBlockState(), new Dams.Bed(Optional.of(ground), pieces, falls ? 2 : 1));
             clear(i, y + 1);
+        } else if (land.open(i, y) && ground.getFluidState().isEmpty() && !ground.is(Dams.LETS_THROUGH) && land.state(i, y + 1).is(Dams.LETS_THROUGH)) {
+            // (under a pipe over a gap: it has no floor of its own)
+            set(b, Registry.STREAM_BED.get().defaultBlockState(), new Dams.Bed(Optional.of(Blocks.DIRT.defaultBlockState()), pieces, 1));
         } else film = true;
         if (film && !falls && land.open(i, y + 1) && !land.state(i, y + 1).is(Dams.LETS_THROUGH)) {
             set(b.above(), pool(StreamPoolBlock.Part.FILM), null);
@@ -165,6 +172,21 @@ final class DamWater {
     private static Direction side(int i, int n) {
         for (Direction d : Direction.Plane.HORIZONTAL) if (next(i, d) == n) return d;
         throw new IllegalArgumentException("not side by side");
+    }
+
+    /** The point of the old water's middle line nearest column i's middle, also outside it; null if that is further than the water is wide. */
+    private float[] onLine(int i, float width) {
+        List<Float> p = bedWas.apply(land.pos(i, land.bedLevel(i))).map(Dams.Bed::pieces).orElse(List.of());
+        float[] best = null;
+        double bd = Math.max(1, width / 2);
+        for (int k = 0; k + 4 < p.size(); k += 5) {
+            double x = p.get(k), z = p.get(k + 1), dx = p.get(k + 2) - x, dz = p.get(k + 3) - z, l2 = dx * dx + dz * dz;
+            double t = l2 == 0 ? 0 : Math.clamp(((0.5 - x) * dx + (0.5 - z) * dz) / l2, 0, 1), d = Math.hypot(x + t * dx - 0.5, z + t * dz - 0.5);
+            if (d >= bd) continue;
+            bd = d;
+            best = new float[]{(float) (land.x(i) + x + t * dx), (float) (land.z(i) + z + t * dz)};
+        }
+        return best;
     }
 
     /** Where the line ends in column i: the point of its old water nearest the middle, or the middle. */

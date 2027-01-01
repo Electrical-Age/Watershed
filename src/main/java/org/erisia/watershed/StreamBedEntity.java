@@ -2,6 +2,7 @@ package org.erisia.watershed;
 
 import com.mojang.serialization.Codec;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -90,7 +91,25 @@ public class StreamBedEntity extends BlockEntity {
             if (wetStep == Integer.MIN_VALUE) wetStep = wetStep(wetNow.applyAsDouble(worldPosition.getX() + 0.5, worldPosition.getZ() + 0.5));
             requestModelDataUpdate();
             level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);   // (not immediate: a chunk of beds hitched)
+            pipes();
         }
+    }
+
+    @Override
+    public void setRemoved() {
+        super.setRemoved();
+        if (level != null && level.isClientSide()) pipes();
+    }
+
+    /** Client: the culverts that end here draw their water anew (client/PipeWater), also where they reach into other sections. */
+    private void pipes() {
+        for (Direction d : Direction.Plane.HORIZONTAL)
+            for (int up = 0; up <= 1; up++)
+                for (BlockPos p = worldPosition.relative(d).above(up); p.distManhattan(worldPosition) < 16; p = p.relative(d)) {
+                    BlockState s = level.getBlockState(p);
+                    if (!s.is(Dams.LETS_THROUGH)) break;
+                    level.sendBlockUpdated(p, s, s, Block.UPDATE_CLIENTS);
+                }
     }
 
     @Override

@@ -829,7 +829,7 @@ final class Dams {
 
     /** May the water have this block, which it never had before? */
     private static boolean yields(BlockState cur, BlockState to) {
-        if (to.is(Registry.STREAM_BED.get())) return cur.is(Registry.STREAM_BED.get()) || DamLand.natural(cur);
+        if (to.is(Registry.STREAM_BED.get())) return cur.is(Registry.STREAM_BED.get()) || DamLand.natural(cur) || DamLand.open(cur) && !cur.is(LETS_THROUGH);
         return DamLand.open(cur) && !cur.is(LETS_THROUGH) || cur.is(Registry.STREAM_BED.get());
     }
 

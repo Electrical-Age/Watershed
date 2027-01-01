@@ -70,18 +70,22 @@ public final class StreamFallModel implements DynamicBlockStateModel {
         boolean[] m = pieces == null || pieces.length == 0 ? null : StreamBedModel.waterMask(pieces, data.get(StreamBedEntity.WET), StreamBedModel.mask(pieces));
         QuadCollection.Builder qb = new QuadCollection.Builder();
         MutableQuad q = new MutableQuad();
-        // where ballast slopes into the cell, the water runs down over that, and falls only past what stands higher
+        // where ballast slopes into the cell, the water runs down over that; from a slope over another one it falls past the lower
         float[] slope = m == null ? null : Slopes.in(level, pos, random);
-        if (slope != null)
-            for (int px = 0; px < 16; px++)
-                for (int pz = 0; pz < 16; pz++) if (StreamBedModel.at(m, px, pz) && Slopes.covers(slope, px, pz)) Slopes.water(q, qb, water, slope, px, pz, 0);
+        BlockPos front = pos.relative(d.getOpposite());
+        boolean past = slope != null && level.getBlockState(pos.above()).is(state.getBlock()) && Slopes.in(level, pos.above(), random) != null && !level.getBlockState(front).canOcclude();
         // the pixels along side d that the water reaches (AdventurAgent: sheets as wide as the groove made curtains of a
         // 3-pixel stream); none: nothing drawn
         boolean[] edge = new boolean[16];
         boolean any = false;
         for (int i = 0; i < 16; i++) {
             int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
-            edge[i] = m != null && StreamBedModel.at(m, px, pz) && (slope == null || Slopes.at(slope, d == Direction.EAST ? 16 : px, d == Direction.SOUTH ? 16 : pz) < 0.9f);
+            edge[i] = m != null && StreamBedModel.at(m, px, pz);
+            if (edge[i] && slope != null && Slopes.at(slope, d == Direction.EAST ? 16 : px, d == Direction.SOUTH ? 16 : pz) >= 0.9f) {
+                edge[i] = false;
+                if (past) front(q, qb, d.getOpposite(), i / 16f);
+                else for (int k = 0; k < 16; k++) Slopes.water(q, qb, water, slope, d.getAxis() == Direction.Axis.X ? k : i, d.getAxis() == Direction.Axis.X ? i : k);
+            }
             any |= edge[i];
         }
         if (!any) {
@@ -99,6 +103,19 @@ public final class StreamFallModel implements DynamicBlockStateModel {
             sheet(q, qb, d, i0 / 16f, i / 16f, y1, top);
         }
         parts.add(new SimpleModelWrapper(qb.build(), false, water));
+    }
+
+    /** A pixel's width of water falling just inside side d, a pixel from a along it. */
+    private void front(MutableQuad q, QuadCollection.Builder qb, Direction d, float a) {
+        boolean x = d.getAxis() == Direction.Axis.X;
+        float n = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 - 0.5f / 16 : 0.5f / 16, b = a + 1 / 16f;
+        q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.TRANSLUCENT).setTintIndex(1).setColor(0xFFD4D4D4);
+        q.setCubeFace(d, x ? n : a, 0, x ? a : n, x ? n : b, 1, x ? b : n);
+        q.bakeUvsFromPosition();
+        for (int i = 0; i < 4; i++) if (q.y(i) > 0.5f) q.setY(i, 1 + Slopes.OVER);
+        q.setAmbientOcclusion(false);
+        q.setShadeOverride(Direction.UP);
+        qb.addUnculledFace(q.toBakedQuad());
     }
 
     /** The sheet against side d over a0..a1 along it: its open face, both ends, and (top) its surface. */
