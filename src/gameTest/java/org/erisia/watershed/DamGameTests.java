@@ -409,7 +409,18 @@ final class DamGameTests {
         for (int i = 0; i < 40; i++) Dams.tick(p.level, p.clock++);
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME && Dams.Data.get(p.level).ledger.size() == changed, "the dam is known again: " + p.only().describe());
+        // opened, and a crash before the chunks are saved again: on disk the water is still there
+        Map<BlockPos, Dams.Cell> disk = new HashMap<>();
+        for (BlockPos b : Dams.Data.get(p.level).ledger.keySet()) disk.put(b, Dams.Cell.at(p.level, b));
         p.gone(wall);
+        p.run();
+        disk.forEach((b, c) -> {
+            p.level.setBlock(b, c.state(), 2 | 16);
+            c.bed().ifPresent(bed -> bed.put(p.level, b));
+        });
+        p.level.getDataStorage().set(Dams.Data.TYPE, new Dams.Data());
+        Dams.reset();
+        for (int i = 0; i < 40; i++) Dams.tick(p.level, p.clock++);
         p.run();
         p.asBefore("the dam gone");
     }

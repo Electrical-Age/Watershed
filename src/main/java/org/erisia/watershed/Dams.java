@@ -228,11 +228,11 @@ final class Dams {
             Codec.INT.fieldOf("next").forGetter(d -> d.next),
             Dam.CODEC.listOf().fieldOf("dams").forGetter(d -> d.dams),
             Entry.CODEC.listOf().fieldOf("ledger").forGetter(d -> List.copyOf(d.ledger.values())),
-            POSITIONS.fieldOf("placed").forGetter(d -> d.placed),
-            POSITIONS.fieldOf("lost").forGetter(d -> d.lost),
-            POSITIONS.fieldOf("forgotten").forGetter(d -> d.forgotten),
-            Codec.LONG.fieldOf("journal").forGetter(d -> Journal.id),
-            Codec.INT.fieldOf("journaled").forGetter(d -> Journal.written))
+            POSITIONS.optionalFieldOf("placed", List.of()).forGetter(d -> d.placed),
+            POSITIONS.optionalFieldOf("lost", List.of()).forGetter(d -> d.lost),
+            POSITIONS.optionalFieldOf("forgotten", List.of()).forGetter(d -> d.forgotten),
+            Codec.LONG.optionalFieldOf("journal", 0L).forGetter(d -> Journal.id),
+            Codec.INT.optionalFieldOf("journaled", 0).forGetter(d -> Journal.written))
             .apply(i, (version, next, dams, ledger, placed, lost, forgotten, journal, journaled) -> {
                 Data d = new Data();
                 d.next = next;
@@ -275,6 +275,8 @@ final class Dams {
     /** Columns with a dam's water or beside it, and the dams to plan again; when each was last planned. */
     private static final Map<Long, Set<Integer>> watch = new HashMap<>();
     private static final Set<Integer> changed = new LinkedHashSet<>();
+    /** Blocks being broken (it may still be cancelled). */
+    private static final Set<BlockPos> broken = new HashSet<>();
     private static final Map<Integer, Long> planned = new HashMap<>();
     /** Blocks to bring up to date: in steps, or once their chunk is there and time runs. */
     private static final List<ArrayDeque<List<BlockPos>>> jobs = new ArrayList<>();
@@ -293,7 +295,7 @@ final class Dams {
             else note(e.getLevel(), e.getPos(), e.getBlockSnapshot().getState(), e.getEntity());
         });
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.level.block.BreakBlockEvent.class, e -> {
-            if (touched(e.getLevel(), e.getPos())) Data.get((ServerLevel) e.getLevel()).placed.remove(e.getPos());
+            if (touched(e.getLevel(), e.getPos())) broken.add(e.getPos().immutable());
         });
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> tick(e.getServer().overworld(), e.getServer().getTickCount()));
         NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, e -> reset());
@@ -303,6 +305,7 @@ final class Dams {
         placed.clear();
         watch.clear();
         changed.clear();
+        broken.clear();
         planned.clear();
         jobs.clear();
         waiting.clear();
@@ -363,7 +366,7 @@ final class Dams {
             failed = true;   // (rather no dams until the next start than no server)
             Watershed.LOG.error("Watershed: the dammed streams stand still until the next start", ex);
         }
-        Journal.flush();
+        Journal.flush(t);
     }
 
     private static void run(ServerLevel level, Data data, long t) {
@@ -372,6 +375,12 @@ final class Dams {
             placed.clear();
             if (!data.dams.isEmpty()) forget(data, List.copyOf(data.dams));
         }
+        for (BlockPos b : broken)
+            if (data.placed.contains(b) && !DamLand.natural(level.getBlockState(b))) {
+                data.placed.remove(b);
+                data.setDirty();
+            }
+        broken.clear();
         Placed p = placed.poll();
         if (p != null && Watershed.loaded(level, p.pos) && !data.forgotten.contains(p.pos)) {
             if (p.sure && DamLand.natural(level.getBlockState(p.pos))) somebodys(data, p.pos);
@@ -536,12 +545,12 @@ final class Dams {
                 new Cut(land.here, land.cx, land.cz, Optional.empty(), Optional.empty()), Map.of());
             data.dams.add(d);
         }
+        for (BlockPos p : land.blocks) if (isNew || !d.blocks.contains(p)) Journal.note("dam", p);
         d.blocks = List.copyOf(land.blocks);
         d.seen = new HashSet<>();
         for (int i : way.seen()) d.seen.add(column(land.x(i), land.z(i)));
         d.open = way.end() == Detour.End.UNKNOWN;
         data.setDirty();
-        if (isNew) Journal.note("dam", pos);
         if (d.open) {
             watch(d);
             return null;
@@ -742,7 +751,7 @@ final class Dams {
     private static void strike(Data data, BlockPos p) {
         if (data.ledger.remove(p) == null) return;
         data.setDirty();
-        Journal.note("gone", p);
+        Journal.gone.put(p, null);
     }
 
     /** What belongs at p, where was is what was there before any dam. */
@@ -873,25 +882,28 @@ final class Dams {
     private static final class Journal {
         static long id;
         static int written;
-        private static final List<JsonObject> lines = new ArrayList<>();
+        private record Line(String what, BlockPos pos, Cell was) {
+        }
+
+        /** Not written yet. */
+        private static final List<Line> lines = new ArrayList<>();
         private static boolean ready;
+        /** Blocks as they were again, and since when: told only once the chunk is saved with them, or a crash would bring the water back for good. */
+        private static final Map<BlockPos, Long> gone = new LinkedHashMap<>();
+        private static final int SAVED = 1200;
 
         private static Path file() {
             return Watershed.dir.resolve("dams-journal.txt");
         }
 
         static void entry(Entry e) {
-            Cell.CODEC.encodeStart(ops, e.was).ifSuccess(was -> {
-                note("was", e.pos);
-                lines.getLast().add("cell", was);
-            });
+            gone.remove(e.pos);
+            lines.add(new Line("was", e.pos, e.was));
         }
 
-        /** what: was (with the cell), gone (as it was again), dam, or open (no dam any more). */
+        /** what: gone (as it was again), dam, or open (no dam any more); was, with the cell, is an entry's. */
         static void note(String what, BlockPos p) {
-            JsonObject o = new JsonObject();
-            o.addProperty(what, p.asLong());
-            lines.add(o);
+            lines.add(new Line(what, p, null));
         }
 
         private static RegistryOps<JsonElement> ops;
@@ -899,7 +911,6 @@ final class Dams {
         /** Brings the data up to the journal's end, and starts a new one if it lacked nothing. */
         static void open(ServerLevel level, Data data) {
             ops = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
-            lines.clear();
             ready = true;
             id = 0;
             written = 0;
@@ -922,8 +933,8 @@ final class Dams {
             try {
                 if (written > from) {
                     Watershed.LOG.info("Watershed: {} lines of dams-journal.txt were newer than the world's save", written - from);
-                    Files.writeString(file(), "\n", StandardOpenOption.APPEND);   // (the last may be torn)
-                    written++;
+                    byte[] raw = Files.readAllBytes(file());
+                    if (raw[raw.length - 1] != '\n') Files.writeString(file(), "\n", StandardOpenOption.APPEND);   // (the last is torn)
                 } else {
                     id = System.currentTimeMillis();
                     written = 0;
@@ -949,10 +960,23 @@ final class Dams {
             }
         }
 
-        static void flush() {
-            if (!ready || lines.isEmpty()) return;
+        static void flush(long t) {
+            if (!ready) return;
+            gone.replaceAll((p, since) -> since == null ? t : since);
+            for (var it = gone.entrySet().iterator(); it.hasNext(); ) {
+                var e = it.next();
+                if (t - e.getValue() < SAVED) break;   // (the oldest first)
+                it.remove();
+                note("gone", e.getKey());
+            }
+            if (lines.isEmpty()) return;
             StringBuilder b = new StringBuilder();
-            for (JsonObject l : lines) b.append(l).append('\n');
+            for (Line l : lines) {
+                JsonObject o = new JsonObject();
+                o.addProperty(l.what, l.pos.asLong());
+                if (l.was != null) o.add("cell", Cell.CODEC.encodeStart(ops, l.was).getOrThrow());
+                b.append(o).append('\n');
+            }
             try {
                 Files.writeString(file(), b, StandardCharsets.ISO_8859_1, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 written += lines.size();
@@ -964,6 +988,7 @@ final class Dams {
 
         static void close() {
             lines.clear();
+            gone.clear();
             ready = false;
         }
     }
