@@ -9,6 +9,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import org.erisia.watershed.core.Detour;
@@ -41,6 +42,8 @@ final class DamLand implements Detour.Land {
 
     final ServerLevel level;
     private final BiFunction<BlockPos, BlockState, BlockState> was;
+    /** Natural blocks known to be somebody's. */
+    private final Set<BlockPos> placed;
     final int ox, oz;
     private final int cx0, cz0, chunksWide;
     private final LevelChunk[] chunks;
@@ -63,9 +66,10 @@ final class DamLand implements Detour.Land {
     double cx, cz, fx, fz;
 
     /** was: the block that was at a position whose block is now the second argument. */
-    DamLand(ServerLevel level, BlockPos mid, BiFunction<BlockPos, BlockState, BlockState> was) {
+    DamLand(ServerLevel level, BlockPos mid, BiFunction<BlockPos, BlockState, BlockState> was, Set<BlockPos> placed) {
         this.level = level;
         this.was = was;
+        this.placed = placed;
         ox = mid.getX() - HALF;
         oz = mid.getZ() - HALF;
         cellY = mid.getY() - CELLS_HIGH / 2;
@@ -197,9 +201,8 @@ final class DamLand implements Detour.Land {
         return y0 > y && y0 <= top && blocks(level, pos(i, y0)) ? pos(i, y0) : null;
     }
 
-    /** Finds the dam the block at p belongs to. Null if it holds the stream back, or why not. placed: blocks known to be
-     *  somebody's; so is anything that isn't natural. */
-    String dam(BlockPos p, Set<BlockPos> placed) {
+    /** Finds the dam the block at p belongs to. Null if it holds the stream back, or why not. */
+    String dam(BlockPos p) {
         if (!blocks(level, p)) return "That block doesn't hold water back.";
         int at = at(p.getX(), p.getZ());
         if (owner[at] == null || bedLevel(at) == NO_BED) return "No stream there.";
@@ -235,7 +238,7 @@ final class DamLand implements Detour.Land {
         if (flows(columns)) return "The stream still gets past.";
         // (a bed can run under a ledge of the land's own: that is no dam)
         Set<Integer> natural = new HashSet<>();
-        for (BlockPos b : blocks) if (!placed.contains(b) && Watershed.naturalBlock(level.getBlockState(b))) natural.add(at(b.getX(), b.getZ()));
+        for (BlockPos b : blocks) if (!placed.contains(b) && natural(level.getBlockState(b))) natural.add(at(b.getX(), b.getZ()));
         return flows(natural) ? null : "The stream was already cut here.";
     }
 
@@ -267,7 +270,8 @@ final class DamLand implements Detour.Land {
     public boolean known(int i) {
         if (known[i] == 0) {
             LevelChunk c = chunk(i);
-            known[i] = (byte) (c != null && Watershed.painted.contains(c.getPos().pack()) && StasisCompat.landRunning(level, pos(i, top(i))) ? 1 : 2);
+            known[i] = (byte) (c != null && Watershed.painted.contains(c.getPos().pack()) && StasisCompat.landRunning(level, pos(i, top(i)))
+                && structures(c) != null ? 1 : 2);
         }
         return known[i] == 1;
     }
@@ -312,21 +316,38 @@ final class DamLand implements Detour.Land {
         return true;
     }
 
-    /** Ground a bed can be cut into: natural, and none of the dam's own. */
+    /** Ground a bed can be cut into: natural, and nobody's. (Dirt built before we looked can't be told from the land.) */
     boolean soil(int i, int y) {
         BlockState s = state(i, y);
-        return !columns.contains(i) && Watershed.naturalBlock(s) && !s.is(BlockTags.LOGS) && !s.is(BlockTags.LEAVES) && !s.hasBlockEntity()
-            && s.getFluidState().isEmpty() && (s.isCollisionShapeFullBlock(level, pos(i, y)) || s.is(Blocks.MUD));   // (the painter's own banks)
+        return !columns.contains(i) && !placed.contains(pos(i, y)) && natural(s) && !s.is(BlockTags.LOGS) && !s.is(BlockTags.LEAVES) && !s.hasBlockEntity()
+            && s.getFluidState().isEmpty() && (s.isCollisionShapeFullBlock(level, pos(i, y)) || s.is(Blocks.MUD));   // (mud: the painter's own banks)
     }
 
-    /** (only those whose start is loaded: reading it from disk took 200 ms, and who stands in a village has it loaded) */
+    static boolean natural(BlockState s) {
+        return Watershed.naturalBlock(s) || earth(s);
+    }
+
+    /** Soil that turns into another by itself. */
+    static boolean earth(BlockState s) {
+        return s.is(BlockTags.DIRT) || s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.MUD) || s.is(Blocks.PODZOL) || s.is(Blocks.MYCELIUM);
+    }
+
+    /** The boxes round chunk c's structures, or null while the start of one on the surface isn't loaded (reading it from disk took 200 ms). */
     private List<BoundingBox> structures(LevelChunk c) {
+        if (structures.containsKey(c)) return structures.get(c);
         List<BoundingBox> out = new ArrayList<>();
-        c.getAllReferences().forEach((structure, from) -> from.forEach((long k) -> {
-            LevelChunk start = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
-            var st = start == null ? null : start.getStartForStructure(structure);
-            if (st != null && st.isValid()) out.addAll(Watershed.keepDry(st));
-        }));
+        for (var e : c.getAllReferences().entrySet())
+            for (long k : e.getValue()) {
+                LevelChunk start = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
+                var st = start == null ? null : start.getStartForStructure(e.getKey());
+                if (st != null && st.isValid()) out.addAll(Watershed.keepDry(st));
+                else if (start == null && e.getKey().step() == GenerationStep.Decoration.SURFACE_STRUCTURES) out = null;
+                if (out == null) {
+                    structures.put(c, null);
+                    return null;
+                }
+            }
+        structures.put(c, out);
         return out;
     }
 
@@ -334,7 +355,7 @@ final class DamLand implements Detour.Land {
     @Override
     public boolean shut(int i) {
         if (shut[i] == 0) shut[i] = (byte) (bedLevel(i) == NO_BED
-            && Watershed.inStructure(structures.computeIfAbsent(chunk(i), this::structures), x(i), top(i), z(i)) ? 1 : 2);
+            && Watershed.inStructure(structures(chunk(i)), x(i), top(i), z(i)) ? 1 : 2);
         return shut[i] == 1;
     }
 

@@ -49,6 +49,9 @@ final class DamGameTests {
         TESTS.put("over_the_dam", DamGameTests::overTheDam);
         TESTS.put("at_a_fall", DamGameTests::atAFall);
         TESTS.put("a_dirt_dam", DamGameTests::aDirtDam);
+        TESTS.put("a_dam_in_a_dry_stretch", DamGameTests::aDamInADryStretch);
+        TESTS.put("forgotten", DamGameTests::forgotten);
+        TESTS.put("a_crash", DamGameTests::aCrash);
         TESTS.put("no_way_then_a_culvert", DamGameTests::noWayThenACulvert);
         TESTS.put("blocks_in_the_water_stay", DamGameTests::blocksInTheWaterStay);
         TESTS.put("any_order_and_restarts", DamGameTests::anyOrderAndRestarts);
@@ -106,6 +109,11 @@ final class DamGameTests {
             x0 = 4096 + n * 512;
             z0 = 4096;
             Dams.reset();
+            try {
+                Files.deleteIfExists(Watershed.dir.resolve("dams-journal.txt"));
+            } catch (IOException ex) {
+                throw new java.io.UncheckedIOException(ex);
+            }
             Dams.Data d = Dams.Data.get(level);
             d.dams.clear();
             d.ledger.clear();
@@ -231,16 +239,24 @@ final class DamGameTests {
             check(Dams.Data.get(level).ledger.isEmpty(), when + ": the ledger is empty");
         }
 
-        /** Nothing in the world but our own blocks differs from before, and no water hangs beside open air. */
-        void sound(java.util.Set<BlockPos> built) {
+        /** What is built stands, the land is as before but for the water, and no water hangs beside open air. */
+        void sound(java.util.Map<BlockPos, BlockState> built) {
+            built.forEach((p, b) -> check(level.getBlockState(p) == b, "built: " + why(p)));
             each(p -> {
                 BlockState s = level.getBlockState(p), was = before.get(p).state();
-                if (built.contains(p)) return;
-                if (s != was && !s.is(Registry.STREAM_BED.get()) && !s.is(Registry.STREAM_FALL.get()) && !s.is(Registry.STREAM_POOL.get()) && !s.isAir()
-                    && !was.is(Registry.STREAM_BED.get())) check(false, "changed at " + p.toShortString() + ": " + was + " to " + s);
+                if (built.containsKey(p)) return;
+                boolean water = s.is(Registry.STREAM_BED.get()) || s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_POOL.get());
+                if (s != was && !water && !was.is(Registry.STREAM_BED.get()) && !(s.isAir() && DamLand.open(was))) check(false, "changed: " + why(p));
                 if (s.is(Registry.STREAM_POOL.get()) && s.getValue(StreamPoolBlock.PART) != StreamPoolBlock.Part.FILM)
                     for (var d : net.minecraft.core.Direction.Plane.HORIZONTAL) check(!level.getBlockState(p.relative(d)).isAir(), "a pond's open side at " + why(p.relative(d)));
             });
+        }
+
+        /** The blocks as they stand now. */
+        Map<BlockPos, BlockState> now(List<BlockPos> wall) {
+            Map<BlockPos, BlockState> m = new HashMap<>();
+            for (BlockPos p : wall) m.put(p, level.getBlockState(p));
+            return m;
         }
 
         String why(BlockPos p) {
@@ -259,12 +275,13 @@ final class DamGameTests {
 
     private static void roundTheDam(Plot p) {
         var wall = p.wall(DAM, 1, 1, Blocks.STONE_BRICKS);
+        var built = p.now(wall);
         p.check(p.dam(DAM) == null, "a dam");
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
         p.check(p.bedAt(DAM - 2) && p.bedAt(DAM + 12), "the stream runs above and further down");
         p.check(p.only().claims.values().stream().filter(c -> c.cell().state().is(Registry.STREAM_BED.get())).count() > 4, "a new bed");
-        p.sound(new java.util.HashSet<>(wall));
+        p.sound(built);
         p.gone(wall);
         p.run();
         p.asBefore("the dam gone");
@@ -272,13 +289,14 @@ final class DamGameTests {
 
     private static void overTheDam(Plot p) {
         var wall = p.wall(DAM, 4, 2, Blocks.STONE_BRICKS);
+        var built = p.now(wall);
         p.dam(DAM);
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
         p.check(wall.stream().allMatch(b -> p.level.getBlockState(b).is(Blocks.STONE_BRICKS)), "the dam stands");
         p.check(p.state(DAM - 1, p.bed(DAM) + 2, MID).is(Registry.STREAM_POOL.get()), "a pond to the brim");
         p.check(p.state(DAM - 1, p.bed(DAM) + 3, MID).isAir(), "and no higher");
-        p.sound(new java.util.HashSet<>(wall));
+        p.sound(built);
         p.gone(wall);
         p.run();
         p.asBefore("the dam gone");
@@ -287,14 +305,17 @@ final class DamGameTests {
     /** Dirt is the land's own, unless somebody was seen placing it: a wall built a block at a time, doubled, and half taken down. */
     private static void aDirtDam(Plot p) {
         List<BlockPos> first = new ArrayList<>(), second = new ArrayList<>();
+        Map<BlockPos, BlockState> built = new HashMap<>();
         for (int dx = 0; dx < 2; dx++)
             for (int z = MID - 4; z <= MID + 4; z++) {
                 BlockPos b = p.at(DAM + dx, p.bed(DAM) + 1, z);
                 p.place(b, Blocks.DIRT);
+                built.put(b, p.level.getBlockState(b));
                 p.run();
                 (dx == 0 ? first : second).add(b);
             }
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
+        p.sound(built);
         for (int i = 0; i < second.size(); i++) {
             p.gone(List.of(first.get(i)));
             p.run();
@@ -308,13 +329,66 @@ final class DamGameTests {
         p.asBefore("the dam gone");
     }
 
+    /** An embankment across a stretch another dam dried dries nothing itself: the water is back further down. */
+    private static void aDamInADryStretch(Plot p) {
+        var side = new ArrayList<BlockPos>();
+        for (int x = DAM - 1; x <= DAM + 20; x++) for (int z : new int[]{MID - 2, MID + 2}) for (int y = p.bed(x) + 1; y <= p.bed(DAM) + 3; y++) {   // (a channel round)
+            p.place(p.at(x, y, z), Blocks.STONE_BRICKS);
+            side.add(p.at(x, y, z));
+        }
+        var first = p.wall(DAM, 1, 2, Blocks.STONE_BRICKS);
+        p.run();
+        int home = p.only().cut.home().orElseThrow().getX() - p.x0;
+        p.check(home > DAM + 16, "back in its bed at " + home);
+        var second = p.wall(DAM + 8, 1, 2, Blocks.STONE_BRICKS);
+        p.run();
+        p.check(Dams.Data.get(p.level).dams.size() == 2, "two dams");
+        for (int x = home + 1; x < PLOT - 10; x++) p.check(p.bedAt(x), "runs on at " + x);
+        p.gone(first);
+        p.run();
+        p.check(p.only().fed && p.bedAt(DAM + 2), "the water is back at the second");
+        p.gone(second);
+        p.gone(side);
+        p.run();
+        p.asBefore("both gone");
+    }
+
+    private static void forgotten(Plot p) {
+        var wall = p.wall(DAM, 4, 2, Blocks.STONE_BRICKS);
+        wall.addAll(p.wall(DAM + 1, 4, 2, Blocks.STONE_BRICKS));
+        p.run();
+        Dams.forget(Dams.Data.get(p.level), List.of(p.only()));
+        p.run();
+        p.check(Dams.Data.get(p.level).dams.isEmpty() && Dams.Data.get(p.level).ledger.isEmpty(), "forgotten");
+        p.check(p.bedAt(DAM + 5), "the stream runs");
+        p.gone(wall);
+        p.run();
+        p.asBefore("the dam gone");
+    }
+
+    /** The world is saved with the water in it, the dams aren't: what the journal is for. */
+    private static void aCrash(Plot p) {
+        var wall = p.wall(DAM, 4, 2, Blocks.STONE_BRICKS);
+        p.run();
+        int changed = Dams.Data.get(p.level).ledger.size();
+        p.check(changed > 50, "the water is there");
+        p.level.getDataStorage().set(Dams.Data.TYPE, new Dams.Data());
+        Dams.reset();
+        p.run();
+        p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME && Dams.Data.get(p.level).ledger.size() == changed, "the dam is known again: " + p.only().describe());
+        p.gone(wall);
+        p.run();
+        p.asBefore("the dam gone");
+    }
+
     private static void atAFall(Plot p) {
         int x = 64;
         p.check(p.state(x, p.bed(x) + 1, MID).is(Registry.STREAM_FALL.get()), "a fall");
         var wall = p.wall(x, 4, 2, Blocks.STONE_BRICKS);
+        var built = p.now(wall);
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
-        p.sound(new java.util.HashSet<>(wall));
+        p.sound(built);
         p.restart();
         p.gone(wall);
         p.run();
@@ -327,12 +401,13 @@ final class DamGameTests {
             p.set(p.at(DAM, y, z), Blocks.STONE_BRICKS);
             wall.add(p.at(DAM, y, z));
         }
+        var built = p.now(wall);
         p.dam(DAM);
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.NONE, p.only().describe());
         for (int x = DAM + 1; x < SIDE - 2; x++) p.check(!p.bedAt(x), "dry below the dam at " + x);
         for (int x = SIDE + 2; x < PLOT - 10; x++) p.check(p.bedAt(x), "the side stream runs on at " + x);
-        p.sound(new java.util.HashSet<>(wall));
+        p.sound(built);
         BlockPos hole = p.at(DAM, p.bed(DAM) + 1, MID + 3);
         p.gone(List.of(hole));
         p.run();
@@ -384,6 +459,7 @@ final class DamGameTests {
 
     private static void wide(Plot p) {
         var wall = p.wall(DAM, 4, 1, Blocks.STONE_BRICKS);
+        var built = p.now(wall);
         p.check(p.dam(DAM) == null, "a dam");
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
@@ -391,7 +467,7 @@ final class DamGameTests {
         for (int z = MID + 5; z < MID + 16; z++) if (p.state(DAM, p.bed(DAM), z).is(Registry.STREAM_BED.get())) across++;
         for (int z = MID - 5; z > MID - 16; z--) if (p.state(DAM, p.bed(DAM), z).is(Registry.STREAM_BED.get())) across++;
         p.check(across >= 3, "the new bed is " + across + " wide");
-        p.sound(new java.util.HashSet<>(wall));
+        p.sound(built);
         p.gone(wall);
         p.run();
         p.asBefore("the dam gone");

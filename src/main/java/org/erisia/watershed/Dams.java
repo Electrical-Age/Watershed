@@ -3,6 +3,8 @@ package org.erisia.watershed;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -12,11 +14,11 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -33,6 +35,10 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.erisia.watershed.core.Detour;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -59,8 +65,10 @@ import java.util.UUID;
 final class Dams {
     /** Blocks on a stream that let it through (Trainmod's culverts). */
     static final TagKey<Block> LETS_THROUGH = TagKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath(Watershed.MODID, "lets_streams_through"));
-    /** Ticks per step of the water (vanilla's pace), between looks at what waits, and between looks at one dam after another. */
-    private static final int PACE = 5, LOOK = 20, TURN = 200;
+    /** Ticks per step of the water (vanilla's pace), between looks at what waits, between plans of one dam after another, and of an undecided one. */
+    private static final int PACE = 5, LOOK = 20, TURN = 200, RETRY = 100;
+    /** Waiting blocks of one chunk, and chunks of streams, looked at at once. */
+    private static final int WAITING = 512, CHUNKS = 32;
     /** The longest stretch of stream followed below a dam, in segments. */
     private static final int MAX_DRY = 20000;
 
@@ -139,13 +147,18 @@ final class Dams {
         boolean wet(Network.Segment s, int x, int z) {
             if (s.equals(here) && along(s, x + 0.5 - this.x, z + 0.5 - this.z) <= 0) return true;
             return home.isPresent() && along(last.orElse(s), x - home.get().getX(), z - home.get().getZ()) >= 0
-                && Math.hypot(x - home.get().getX(), z - home.get().getZ()) <= Math.max(3, s.width());
+                && (s.equals(last.orElse(null)) || Math.hypot(x - home.get().getX(), z - home.get().getZ()) <= Math.max(3, s.width()));
         }
 
         private static double along(Network.Segment s, double dx, double dz) {
             return dx * (s.x2() - s.x1()) + dz * (s.z2() - s.z1());
         }
     }
+
+    private static final Codec<Detour.End> END = Codec.STRING.comapFlatMap(n -> {
+        for (Detour.End e : Detour.End.values()) if (e.name().equals(n)) return DataResult.success(e);
+        return DataResult.error(() -> "no such end: " + n);
+    }, Detour.End::name);
 
     static final class Dam {
         static final Codec<Dam> CODEC = RecordCodecBuilder.create(i -> i.group(
@@ -154,20 +167,20 @@ final class Dams {
             Codec.LONG.fieldOf("time").forGetter(d -> d.time),
             BlockPos.CODEC.listOf().fieldOf("blocks").forGetter(d -> d.blocks),
             BlockPos.CODEC.listOf().fieldOf("placed").forGetter(d -> List.copyOf(d.placed)),
-            Codec.STRING.fieldOf("end").forGetter(d -> d.end.name()),
+            END.fieldOf("end").forGetter(d -> d.end),
             Cut.CODEC.fieldOf("cut").forGetter(d -> d.cut),
             Claimed.CODEC.listOf().fieldOf("claims").forGetter(d -> d.claims.entrySet().stream().map(e -> new Claimed(e.getKey(), e.getValue())).toList()))
             .apply(i, (id, by, time, blocks, placed, end, cut, claims) -> {
                 Map<BlockPos, Claim> m = new LinkedHashMap<>();
                 for (Claimed c : claims) m.put(c.pos, c.claim);
-                return new Dam(id, by, time, blocks, placed, Detour.End.valueOf(end), cut, m);
+                return new Dam(id, by, time, blocks, placed, end, cut, m);
             }));
 
         final int id;
         final String by;
         final long time;
         List<BlockPos> blocks;
-        /** Those we saw placed: natural ones among them belong to the dam too. */
+        /** Natural blocks we saw placed, in it and round it: no land of the water's. */
         final Set<BlockPos> placed;
         /** UNKNOWN: not decided yet; the stream runs on as if there were no dam. */
         Detour.End end;
@@ -175,9 +188,13 @@ final class Dams {
         Map<BlockPos, Claim> claims;
         /** The stream below that has no water because of this dam; whether any reaches the dam itself (resolve). */
         Set<Network.Segment> dry = Set.of();
+        private Cut dried;
         boolean fed = true;
+        /** An undecided plan, or none since this start: tried again. */
+        boolean open = true;
         /** The columns where a change may change the water's way (since this start's first plan). */
         Set<Long> seen = Set.of();
+        private Set<Long> watched = Set.of();
 
         Dam(int id, String by, long time, List<BlockPos> blocks, Collection<BlockPos> placed, Detour.End end, Cut cut, Map<BlockPos, Claim> claims) {
             this.id = id;
@@ -203,9 +220,10 @@ final class Dams {
 
     static final class Data extends SavedData {
         static final Codec<Data> CODEC = RecordCodecBuilder.create(i -> i.group(
+            Codec.INT.optionalFieldOf("version", 1).forGetter(d -> 1),
             Codec.INT.fieldOf("next").forGetter(d -> d.next),
             Dam.CODEC.listOf().fieldOf("dams").forGetter(d -> d.dams),
-            Entry.CODEC.listOf().fieldOf("ledger").forGetter(d -> List.copyOf(d.ledger.values()))).apply(i, Data::new));
+            Entry.CODEC.listOf().fieldOf("ledger").forGetter(d -> List.copyOf(d.ledger.values()))).apply(i, (version, next, dams, ledger) -> new Data(next, dams, ledger)));
         static final SavedDataType<Data> TYPE = new SavedDataType<>(Identifier.fromNamespaceAndPath(Watershed.MODID, "dams"), Data::new, CODEC);
 
         int next = 1;
@@ -245,8 +263,14 @@ final class Dams {
     private static final Map<Long, Set<BlockPos>> waiting = new HashMap<>();
     /** Chunks where the stream below a dam dries or runs again, done once they are there and painted. */
     private static final Set<Long> streams = new HashSet<>();
-    private static boolean loaded;
+    private static boolean loaded, failed;
     private static int turn;
+    /** Natural blocks placed lately anywhere, the newest last: a wall is often there before its dam is one. */
+    private static final Set<BlockPos> recent = new LinkedHashSet<>();
+    private static final int RECENT = 4096;
+    /** Dams' blocks whose dam was forgotten by command. */
+    private static final Set<BlockPos> forgotten = new HashSet<>();
+    private static final Map<Long, List<Network.Segment>> segments = new HashMap<>();
 
     static void register() {
         NeoForge.EVENT_BUS.addListener(BlockEvent.EntityPlaceEvent.class, e -> {
@@ -256,7 +280,10 @@ final class Dams {
         });
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.level.block.BreakBlockEvent.class, e -> touched(e.getLevel(), e.getPos()));
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, e -> tick(e.getServer().overworld(), e.getServer().getTickCount()));
-        NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, e -> reset());
+        NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, e -> {
+            reset();
+            Journal.done();
+        });
     }
 
     static void reset() {
@@ -267,13 +294,22 @@ final class Dams {
         jobs.clear();
         waiting.clear();
         streams.clear();
-        loaded = false;
+        recent.clear();
+        forgotten.clear();
+        segments.clear();
+        loaded = failed = false;
     }
 
     static void note(LevelAccessor in, BlockPos p, BlockState replaced, Entity who) {
-        if (!touched(in, p) || placed.size() >= 256 || !Config.DAMS.get()) return;
+        if (!touched(in, p) || !Config.DAMS.get()) return;
+        forgotten.remove(p);
+        if (DamLand.natural(in.getBlockState(p))) {
+            recent.remove(p);
+            recent.add(p.immutable());
+            if (recent.size() > RECENT) recent.remove(recent.iterator().next());
+        }
         Shaper.Bed b = Shaper.bedAt(Watershed.network, p.getX(), p.getZ());
-        if (b == null) return;
+        if (b == null || placed.size() >= 256 || p.getY() < b.y() - 1 || p.getY() > b.y() + 48) return;
         if (replaced.is(Registry.STREAM_FALL.get())) keepFall((ServerLevel) in, p.immutable(), replaced, b.y());
         placed.add(new Placed(p.immutable(), who == null ? null : who.getUUID(), who == null ? "nobody" : who.getName().getString(), true));
     }
@@ -305,30 +341,26 @@ final class Dams {
     }
 
     static void tick(ServerLevel level, long t) {
-        if (Watershed.network == null) return;
-        Data data = Data.get(level);
-        if (!loaded) {
-            loaded = true;
-            resolve(data);
-            List<BlockPos> all = new ArrayList<>(data.ledger.keySet());
-            for (Dam d : data.dams) {
-                all.addAll(d.claims.keySet());
-                streams(d.dry);
-                changed.add(d.id);
-            }
-            for (BlockPos p : all) later(p);
+        if (Watershed.network == null || failed) return;
+        try {
+            run(level, Data.get(level), t);
+        } catch (RuntimeException ex) {
+            failed = true;   // (rather no dams until the next start than no server)
+            Watershed.LOG.error("Watershed: the dammed streams stand still until the next start", ex);
         }
+        Journal.flush(level);
+    }
+
+    private static void run(ServerLevel level, Data data, long t) {
+        if (!loaded) load(level, data);
         if (!Config.DAMS.get()) {
             placed.clear();
-            for (Dam d : List.copyOf(data.dams)) remove(data, d);
+            if (!data.dams.isEmpty()) forget(data, List.copyOf(data.dams));
         }
         Placed p = placed.poll();
-        if (p != null && Watershed.loaded(level, p.pos)) {
-            // (and what was placed with it: a whole wall at once)
-            Set<BlockPos> with = new HashSet<>();
-            if (p.sure) with.add(p.pos);
-            for (Placed q : placed) if (q.sure) with.add(q.pos);
-            guarded(p.pos, () -> plan(level, data, null, p.pos, with, p.name, p.player == null ? null : level.getServer().getPlayerList().getPlayer(p.player)));
+        if (p != null && Watershed.loaded(level, p.pos) && !forgotten.contains(p.pos)) {
+            if (p.sure) recent.add(p.pos);
+            guarded(p.pos, () -> plan(level, data, null, p.pos, p.name, p.player == null ? null : level.getServer().getPlayerList().getPlayer(p.player)));
         }
         if (t % TURN == 0 && !data.dams.isEmpty()) changed.add(data.dams.get(turn++ % data.dams.size()).id);
         for (Iterator<Integer> it = changed.iterator(); it.hasNext(); ) {
@@ -340,9 +372,12 @@ final class Dams {
             break;   // (one a tick)
         }
         if (t % LOOK == 0) {
-            // (a dam can go without anybody breaking it)
-            for (Dam d : data.dams)
+            for (Dam d : data.dams) {
+                if (!ready(level, d.blocks.getFirst())) continue;
+                // (one that waits for land or time; and a dam can go without anybody breaking it)
+                if (d.open && t - planned.getOrDefault(d.id, t - RETRY) >= RETRY) changed.add(d.id);
                 for (BlockPos q : d.blocks) if (ready(level, q) && !DamLand.blocks(level, q)) changed.add(d.id);
+            }
             look(level, data);
         }
         if (t % PACE != 0) return;
@@ -356,6 +391,19 @@ final class Dams {
         }
     }
 
+    /** The first tick of a run: what a crash kept from being saved, and everything that isn't as it belongs. */
+    private static void load(ServerLevel level, Data data) {
+        loaded = true;
+        for (BlockPos p : Journal.read(level, data)) placed.add(new Placed(p, null, "nobody", true));
+        resolve(data);
+        data.ledger.keySet().forEach(Dams::later);
+        for (Dam d : data.dams) {
+            d.claims.keySet().forEach(Dams::later);
+            streams(d.dry);
+            watch(d);
+        }
+    }
+
     private static void guarded(BlockPos p, Runnable r) {
         try {
             r.run();
@@ -365,22 +413,28 @@ final class Dams {
     }
 
     private static void later(BlockPos p) {
-        waiting.computeIfAbsent(ChunkPos.pack(p.getX() >> 4, p.getZ() >> 4), k -> new HashSet<>()).add(p);
+        waiting.computeIfAbsent(ChunkPos.pack(p.getX() >> 4, p.getZ() >> 4), k -> new LinkedHashSet<>()).add(p);
     }
 
     /** What had to wait for its chunk or for time, if it needn't any more. */
     private static void look(ServerLevel level, Data data) {
         for (long k : List.copyOf(waiting.keySet())) {
-            BlockPos any = waiting.get(k).iterator().next();
-            if (!ready(level, any)) continue;
-            for (BlockPos p : waiting.remove(k)) bring(level, data, p);
+            if (!Watershed.loaded(level, ChunkPos.getX(k), ChunkPos.getZ(k))) continue;
+            // (time may run in a part of the chunk only: those that still wait go to the end)
+            Set<BlockPos> wait = waiting.get(k);
+            List<BlockPos> some = new ArrayList<>();
+            for (Iterator<BlockPos> it = wait.iterator(); it.hasNext() && some.size() < WAITING; it.remove()) some.add(it.next());
+            if (wait.isEmpty()) waiting.remove(k);
+            for (BlockPos p : some) bring(level, data, p);
         }
         // the streams' columns in all chunks that are there, the nearest to a dam first
         TreeMap<Double, List<BlockPos>> steps = new TreeMap<>();
-        for (Iterator<Long> it = streams.iterator(); it.hasNext(); ) {
+        int chunks = 0;
+        for (Iterator<Long> it = streams.iterator(); it.hasNext() && chunks < CHUNKS; ) {
             long k = it.next();
             if (!Watershed.loaded(level, ChunkPos.getX(k), ChunkPos.getZ(k)) || !Watershed.painted.contains(k)) continue;
             it.remove();
+            chunks++;
             var segs = Watershed.network.segmentsIn(ChunkPos.getX(k), ChunkPos.getZ(k));
             for (int x = ChunkPos.getX(k) << 4, x0 = x; x < x0 + 16; x++)
                 for (int z = ChunkPos.getZ(k) << 4, z0 = z; z < z0 + 16; z++) {
@@ -413,22 +467,28 @@ final class Dams {
 
     /** A dam that is there already, after something changed. */
     private static void again(ServerLevel level, Data data, Dam d) {
-        for (BlockPos p : d.blocks) if (!ready(level, p)) return;
-        for (BlockPos p : d.blocks) if (DamLand.blocks(level, p) && plan(level, data, d, p, d.placed, d.by, null) == null) return;
+        for (BlockPos p : d.blocks)
+            if (!ready(level, p)) {
+                d.open = true;
+                return;
+            }
+        for (BlockPos p : d.blocks) if (DamLand.blocks(level, p) && plan(level, data, d, p, d.by, null) == null) return;
         Watershed.LOG.info("Watershed: dam {} is open", d.describe());
         List<BlockPos> left = d.blocks;
-        remove(data, d);
+        remove(data, List.of(d));
         // (what is left of it may still hold another stream back)
         for (BlockPos p : left) if (DamLand.blocks(level, p)) placed.add(new Placed(p, null, d.by, false));
     }
 
     /** Plans the water behind the dam the block at pos belongs to: dam d, or a new one. Null, or why there is none. */
-    private static String plan(ServerLevel level, Data data, Dam d, BlockPos pos, Set<BlockPos> sure, String by, ServerPlayer player) {
+    private static String plan(ServerLevel level, Data data, Dam d, BlockPos pos, String by, ServerPlayer player) {
         long t0 = System.nanoTime();
-        DamLand land = new DamLand(level, pos, (p, s) -> was(data, p, s));
-        Set<BlockPos> known = new HashSet<>(sure);
-        for (Dam o : data.dams) known.addAll(o.placed);
-        String no = land.dam(pos, known);
+        Set<BlockPos> natural = new HashSet<>(recent);
+        for (Dam o : data.dams) natural.addAll(o.placed);
+        natural.removeIf(p -> Math.abs(p.getX() - pos.getX()) >= DamLand.HALF || Math.abs(p.getZ() - pos.getZ()) >= DamLand.HALF
+            || !Watershed.loaded(level, p) || !DamLand.natural(level.getBlockState(p)));
+        DamLand land = new DamLand(level, pos, (p, s) -> was(data, p, s), natural);
+        String no = land.dam(pos);
         if (no != null) return no;
         // (a block added to a dam, or two dams grown together: the oldest goes on)
         Set<BlockPos> blocks = new HashSet<>(land.blocks);
@@ -439,7 +499,7 @@ final class Dams {
             else {
                 Dam younger = o.id > d.id ? o : d;
                 d = o.id > d.id ? d : o;
-                remove(data, younger);
+                remove(data, List.of(younger));
             }
             isNew = false;
         }
@@ -453,25 +513,36 @@ final class Dams {
             data.dams.add(d);
         }
         d.blocks = List.copyOf(land.blocks);
-        known.retainAll(blocks);
         d.placed.clear();
-        d.placed.addAll(known);
+        d.placed.addAll(natural);
         d.seen = new HashSet<>();
         for (int i : way.seen()) d.seen.add(column(land.x(i), land.z(i)));
-        watch(data);
+        d.open = way.end() == Detour.End.UNKNOWN;
         data.setDirty();
-        if (way.end() == Detour.End.UNKNOWN) return null;
+        if (isNew) Journal.dam(pos);
+        if (d.open) {
+            watch(d);
+            return null;
+        }
         int[] path = way.path();
         int home = way.end() == Detour.End.HOME ? path[path.length - 1] : -1;
         Cut cut = new Cut(land.here, land.cx, land.cz, home < 0 ? Optional.empty() : Optional.of(land.owner[home]),
             home < 0 ? Optional.empty() : Optional.of(land.pos(home, land.bedLevel(home))));
         Map<BlockPos, Claim> claims = DamWater.lay(land, way, p -> bedWas(level, data, p));
         boolean first = d.end == Detour.End.UNKNOWN;
-        if (!first && d.end == way.end() && d.cut.equals(cut) && d.claims.equals(claims)) return null;
+        if (!first && d.end == way.end() && d.cut.equals(cut) && d.claims.equals(claims)) {
+            watch(d);
+            // (water that went without anybody taking it)
+            if (d.fed) claims.forEach((p, c) -> {
+                if (Watershed.loaded(level, p) && level.getBlockState(p) != c.cell.state) later(p);
+            });
+            return null;
+        }
         Map<BlockPos, Claim> before = d.claims;
         d.end = way.end();
         d.cut = cut;
         d.claims = claims;
+        watch(d);
         flow(before, claims);
         resolve(data);
         Watershed.LOG.info("Watershed: dam {}{} (planned in {} ms)", d.describe(), way.why().isEmpty() ? "" : ": " + way.why(), (System.nanoTime() - t0) / 1000000);
@@ -495,67 +566,101 @@ final class Dams {
         if (!steps.isEmpty()) jobs.add(new ArrayDeque<>(steps.values()));
     }
 
-    private static void remove(Data data, Dam d) {
-        data.dams.remove(d);
+    private static void remove(Data data, List<Dam> gone) {
+        for (Dam d : gone) {
+            data.dams.remove(d);
+            unwatch(d);
+            flow(d.claims, Map.of());
+            d.blocks.forEach(Dams::later);
+            streams(d.dry);
+        }
         data.setDirty();
-        flow(d.claims, Map.of());
-        d.blocks.forEach(Dams::later);
-        streams(d.dry);
         resolve(data);
     }
 
-    private static void watch(Data data) {
-        watch.clear();
-        for (Dam d : data.dams) {
-            Set<Long> all = new HashSet<>(d.seen);
-            for (BlockPos p : d.blocks) all.add(column(p.getX(), p.getZ()));
-            for (BlockPos p : d.claims.keySet()) all.add(column(p.getX(), p.getZ()));
-            for (long k : all)
-                for (int dx = -1; dx <= 1; dx++)
-                    for (int dz = -1; dz <= 1; dz++) watch.computeIfAbsent(column(ChunkPos.getX(k) + dx, ChunkPos.getZ(k) + dz), c -> new HashSet<>()).add(d.id);
-        }
+    /** As if they weren't dams, though they stand. */
+    static void forget(Data data, List<Dam> dams) {
+        for (Dam d : dams) forgotten.addAll(d.blocks);
+        remove(data, dams);
+    }
+
+    private static void unwatch(Dam d) {
+        for (long k : d.watched) watch.computeIfPresent(k, (c, ids) -> ids.remove(d.id) && ids.isEmpty() ? null : ids);
+        d.watched = Set.of();
+    }
+
+    private static void watch(Dam d) {
+        Set<Long> all = new HashSet<>(d.seen), round = new HashSet<>();
+        for (BlockPos p : d.blocks) all.add(column(p.getX(), p.getZ()));
+        for (BlockPos p : d.claims.keySet()) all.add(column(p.getX(), p.getZ()));
+        for (long k : all)
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dz = -1; dz <= 1; dz++) round.add(column(ChunkPos.getX(k) + dx, ChunkPos.getZ(k) + dz));
+        if (round.equals(d.watched)) return;
+        unwatch(d);
+        d.watched = round;
+        for (long k : round) watch.computeIfAbsent(k, c -> new HashSet<>()).add(d.id);
     }
 
     // --- which streams are dry -----------------------------------------------------------------------------------------
 
     /** Works out anew which stretches of stream have no water, and which dams therefore have none to hold. */
     private static void resolve(Data data) {
-        Map<Long, List<Network.Segment>> cache = new HashMap<>();
-        Map<Dam, Set<Network.Segment>> dry = new LinkedHashMap<>();
-        Set<Network.Segment> all = new HashSet<>();
-        // (below a confluence it is dry only if the other branch is: again until nothing changes)
-        for (boolean more = true; more; ) {
-            more = false;
-            for (Dam d : data.dams) {
-                if (d.end == Detour.End.UNKNOWN) continue;
-                Set<Network.Segment> s = below(d.cut, all, cache);
-                if (!s.equals(dry.put(d, s))) more = true;
-                for (var x : s) if (!d.cut.last.map(x::equals).orElse(false)) all.add(x);
-            }
+        // a dam in a stretch another one dries holds nothing and dries nothing: the water is back where the other's comes back.
+        // Which those are depends on what is dry: again until it stays the same (upstream dams settle first).
+        Set<Dam> fed = new HashSet<>(data.dams);
+        Map<Dam, Set<Network.Segment>> dry = Map.of();
+        for (int i = 0; i <= data.dams.size(); i++) {
+            dry = dry(data, fed);
+            Set<Dam> now = new HashSet<>();
+            for (Dam d : data.dams) if (!driedByAnother(d, dry)) now.add(d);
+            if (now.equals(fed)) break;
+            fed = now;
         }
         for (Dam d : data.dams) {
             Set<Network.Segment> now = dry.getOrDefault(d, Set.of());
-            boolean fed = true;
-            for (var e : dry.entrySet())
-                if (e.getKey() != d && e.getValue().contains(d.cut.here) && !e.getKey().cut.wet(d.cut.here, (int) Math.floor(d.cut.x), (int) Math.floor(d.cut.z))) fed = false;
-            streams(d.dry);
-            streams(now);
-            d.dry = now;
-            if (fed != d.fed) {
-                d.fed = fed;
-                flow(fed ? Map.of() : d.claims, fed ? d.claims : Map.of());
+            if (!now.equals(d.dry) || !d.cut.equals(d.dried)) {
+                streams(d.dry);
+                streams(now);
+                d.dry = now;
+                d.dried = d.cut;
+            }
+            if (fed.contains(d) != d.fed) {
+                d.fed = !d.fed;
+                flow(d.fed ? Map.of() : d.claims, d.fed ? d.claims : Map.of());
             }
         }
-        watch(data);
+    }
+
+    private static boolean driedByAnother(Dam d, Map<Dam, Set<Network.Segment>> dry) {
+        for (var e : dry.entrySet())
+            if (e.getKey() != d && e.getValue().contains(d.cut.here) && !e.getKey().cut.wet(d.cut.here, (int) Math.floor(d.cut.x), (int) Math.floor(d.cut.z))) return true;
+        return false;
+    }
+
+    /** What each of the dams dries. Below a confluence it is dry only if the other branch is: again until nothing changes. */
+    private static Map<Dam, Set<Network.Segment>> dry(Data data, Set<Dam> dams) {
+        Map<Dam, Set<Network.Segment>> dry = new LinkedHashMap<>();
+        Set<Network.Segment> all = new HashSet<>();
+        for (boolean more = true; more; ) {
+            more = false;
+            for (Dam d : data.dams) {
+                if (d.end == Detour.End.UNKNOWN || !dams.contains(d)) continue;
+                Set<Network.Segment> s = below(d.cut, all);
+                if (!s.equals(dry.put(d, s))) more = true;
+                for (var x : s) if (!x.equals(d.cut.last.orElse(null))) all.add(x);
+            }
+        }
+        return dry;
     }
 
     /** The stream from a dam down to where the water is back, or to where a side stream that isn't dry joins. */
-    private static Set<Network.Segment> below(Cut cut, Set<Network.Segment> dry, Map<Long, List<Network.Segment>> cache) {
+    private static Set<Network.Segment> below(Cut cut, Set<Network.Segment> dry) {
         Set<Network.Segment> out = new LinkedHashSet<>();
         for (Network.Segment s = cut.here; s != null && out.size() < MAX_DRY && out.add(s); ) {
             if (cut.last.isPresent() && s.equals(cut.last.get())) break;
             Network.Segment next = null;
-            for (var n : cache.computeIfAbsent(ChunkPos.pack((int) Math.floor(s.x2()) >> 4, (int) Math.floor(s.z2()) >> 4),
+            for (var n : segments.computeIfAbsent(ChunkPos.pack((int) Math.floor(s.x2()) >> 4, (int) Math.floor(s.z2()) >> 4),
                 k -> Watershed.network.segmentsIn(ChunkPos.getX(k), ChunkPos.getZ(k)))) {
                 if (n.width() < 0) continue;
                 if (n.x1() == s.x2() && n.z1() == s.z2()) next = n;
@@ -591,12 +696,18 @@ final class Dams {
     /** The block that was at p, where cur is now: what we left there stands for what was there before. */
     private static BlockState was(Data data, BlockPos p, BlockState cur) {
         Entry e = data.ledger.get(p);
-        return e != null && alike(cur, e.put.state) ? e.was.state : cur;
+        return e != null && ours(cur, e) ? e.was.state : cur.is(Registry.STREAM_POOL.get()) ? Blocks.AIR.defaultBlockState() : cur;
     }
 
     private static Optional<Bed> bedWas(ServerLevel level, Data data, BlockPos p) {
         Entry e = data.ledger.get(p);
-        return e != null && alike(level.getBlockState(p), e.put.state) ? e.was.bed : Bed.at(level, p);
+        return e != null && ours(level.getBlockState(p), e) ? e.was.bed : Bed.at(level, p);
+    }
+
+    /** Did we leave the block that stands where e was written? Also by what it is: after a crash the world can be newer than put. */
+    private static boolean ours(BlockState cur, Entry e) {
+        return alike(cur, e.put.state) || cur.is(Registry.STREAM_POOL.get()) || cur.is(Registry.STREAM_BED.get()) || cur.is(Registry.STREAM_FALL.get())
+            || e.was.bed.flatMap(Bed::host).filter(h -> alike(cur, h)).isPresent();
     }
 
     /** What belongs at p, where was is what was there before any dam. */
@@ -623,9 +734,12 @@ final class Dams {
         }
         Entry e = data.ledger.get(p);
         BlockState cur = level.getBlockState(p);
-        Cell was = e != null ? e.was : Cell.at(level, p), to = target(data, p, was);
-        if (e == null ? to.equals(was) : to.equals(e.put) && cur == to.state) return;
-        boolean keep = e != null ? !alike(cur, e.put.state) && !alike(cur, was.state) : !yields(cur, to.state);
+        Cell was = e != null ? e.was : cur.is(Registry.STREAM_POOL.get()) ? new Cell(Blocks.AIR.defaultBlockState(), Optional.empty()) : Cell.at(level, p), to = target(data, p, was);
+        if (e == null ? to.equals(was) && cur == was.state : to.equals(e.put) && cur == to.state) {
+            if (to.equals(was) && data.ledger.remove(p) != null) data.setDirty();
+            return;
+        }
+        boolean keep = e != null ? !ours(cur, e) && !alike(cur, was.state) : !yields(cur, to.state);
         if (keep) {
             // (a fall waits under the block that replaced it)
             if (e != null && to.equals(was) && !was.state.is(Registry.STREAM_FALL.get()) && data.ledger.remove(p) != null) {
@@ -634,6 +748,7 @@ final class Dams {
             }
             return;
         }
+        if (e == null) Journal.entry(new Entry(p, was, was));
         level.setBlock(p, to.state, 2 | 16);   // (no neighbour updates, as the painter)
         to.bed.ifPresent(b -> {
             b.put(level, p);
@@ -650,8 +765,8 @@ final class Dams {
 
     /** May the water have this block, which it never had before? */
     private static boolean yields(BlockState cur, BlockState to) {
-        if (to.is(Registry.STREAM_BED.get())) return cur.is(Registry.STREAM_BED.get()) || Watershed.naturalBlock(cur);
-        return DamLand.open(cur) || cur.is(Registry.STREAM_BED.get());
+        if (to.is(Registry.STREAM_BED.get())) return cur.is(Registry.STREAM_BED.get()) || DamLand.natural(cur);
+        return DamLand.open(cur) && !cur.is(LETS_THROUGH) || cur.is(Registry.STREAM_BED.get());
     }
 
     /** The block expected there, give or take what grows by itself: grass on dirt, a plant or snow in the open. */
@@ -659,11 +774,7 @@ final class Dams {
         if (is.is(expected.getBlock())) return true;
         if (DamLand.open(is) && DamLand.open(expected))
             return !is.is(Registry.STREAM_FALL.get()) && !is.is(Registry.STREAM_POOL.get()) && !is.is(LETS_THROUGH);
-        return soil(is) && soil(expected);
-    }
-
-    private static boolean soil(BlockState s) {
-        return s.is(Blocks.GRASS_BLOCK) || s.is(BlockTags.DIRT);
+        return DamLand.earth(is) && DamLand.earth(expected);
     }
 
     // --- commands ------------------------------------------------------------------------------------------------------
@@ -678,15 +789,21 @@ final class Dams {
                 return 0;
             }
             String no = place(level, p, c.getSource().getTextName());
-            c.getSource().sendSuccess(() -> Component.literal(no != null ? no : "The stream is dammed: "
+            if (no != null) {
+                c.getSource().sendFailure(Component.literal(no));
+                return 0;
+            }
+            c.getSource().sendSuccess(() -> Component.literal("The stream is dammed: "
                 + Data.get(level).dams.stream().filter(d -> d.blocks.contains(p)).map(Dam::describe).findFirst().orElse("?")), true);
-            return no == null ? 1 : 0;
+            return 1;
         }));
     }
 
     /** As if the block at p had just been placed. Null, or why it is no dam. */
     static String place(ServerLevel level, BlockPos p, String by) {
-        return plan(level, Data.get(level), null, p, Set.of(p), by, null);
+        forgotten.remove(p);
+        recent.add(p.immutable());
+        return plan(level, Data.get(level), null, p, by, null);
     }
 
     /** Is no water on its way, and nothing to plan? */
@@ -707,12 +824,80 @@ final class Dams {
             int id = IntegerArgumentType.getInteger(c, "id");
             for (Dam d : List.copyOf(data.dams))
                 if (d.id == id) {
-                    remove(data, d);
+                    forget(data, List.of(d));
                     c.getSource().sendSuccess(() -> Component.literal("Dam #" + id + " is forgotten: the stream runs as if it weren't there."), true);
                     return 1;
                 }
             c.getSource().sendFailure(Component.literal("No dam #" + id + "."));
             return 0;
         })));
+    }
+
+    // --- the journal ---------------------------------------------------------------------------------------------------
+
+    /**
+     * What was there before the water, written down before a chunk with the water in it can be saved: chunks are saved within
+     * seconds, the ledger with the world every few minutes. Read after a crash; a clean stop has saved all and deletes it.
+     */
+    private static final class Journal {
+        private static final Codec<com.mojang.datafixers.util.Either<Entry, BlockPos>> LINE = Codec.either(Entry.CODEC, BlockPos.CODEC.fieldOf("dam").codec());
+        private static final List<com.mojang.datafixers.util.Either<Entry, BlockPos>> lines = new ArrayList<>();
+
+        private static Path file() {
+            return Watershed.dir.resolve("dams-journal.txt");
+        }
+
+        static void entry(Entry e) {
+            lines.add(com.mojang.datafixers.util.Either.left(e));
+        }
+
+        static void dam(BlockPos p) {
+            lines.add(com.mojang.datafixers.util.Either.right(p));
+        }
+
+        static void flush(ServerLevel level) {
+            if (lines.isEmpty()) return;
+            var ops = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
+            StringBuilder b = new StringBuilder();
+            for (var l : lines) LINE.encodeStart(ops, l).ifSuccess(j -> b.append(j).append('\n'));
+            lines.clear();
+            try {
+                Files.writeString(file(), b, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (IOException ex) {
+                Watershed.LOG.warn("Watershed: dams-journal.txt", ex);
+            }
+        }
+
+        /** Adds to the ledger what it lacks; gives the dams' blocks that aren't a dam's. */
+        static List<BlockPos> read(ServerLevel level, Data data) {
+            List<BlockPos> dams = new ArrayList<>();
+            lines.clear();
+            if (!Files.exists(file())) return dams;
+            var ops = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
+            try {
+                for (String l : Files.readAllLines(file())) {
+                    try {
+                        LINE.parse(ops, com.google.gson.JsonParser.parseString(l)).ifSuccess(x -> x.ifLeft(e -> data.ledger.putIfAbsent(e.pos, e)).ifRight(p -> {
+                            if (data.dams.stream().noneMatch(d -> d.blocks.contains(p))) dams.add(p);
+                        }));
+                    } catch (com.google.gson.JsonParseException torn) {
+                        Watershed.LOG.warn("Watershed: dams-journal.txt: skipping a bad line");
+                    }
+                }
+            } catch (IOException ex) {
+                Watershed.LOG.warn("Watershed: dams-journal.txt", ex);
+            }
+            data.setDirty();
+            return dams;
+        }
+
+        static void done() {
+            lines.clear();
+            try {
+                if (Watershed.dir != null) Files.deleteIfExists(file());
+            } catch (IOException ex) {
+                Watershed.LOG.warn("Watershed: dams-journal.txt", ex);
+            }
+        }
     }
 }

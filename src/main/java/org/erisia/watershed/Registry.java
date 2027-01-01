@@ -23,7 +23,7 @@ public final class Registry {
         p -> p.strength(0f).noLootTable().noOcclusion().replaceable().noCollision().sound(net.minecraft.world.level.block.SoundType.EMPTY));
     /** Still water behind a dam (Dams): looks like water, never flows. */
     public static final DeferredBlock<StreamPoolBlock> STREAM_POOL = BLOCKS.registerBlock("stream_pool", StreamPoolBlock::new,
-        p -> p.strength(0f).noLootTable().noOcclusion().replaceable().noCollision().sound(net.minecraft.world.level.block.SoundType.EMPTY));
+        p -> p.strength(0f).noLootTable().noOcclusion().replaceable().noCollision().pushReaction(net.minecraft.world.level.material.PushReaction.POPPED).sound(net.minecraft.world.level.block.SoundType.EMPTY));
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StreamBedEntity>> STREAM_BED_ENTITY =
         BLOCK_ENTITIES.register("stream_bed", () -> new BlockEntityType<>(StreamBedEntity::new, STREAM_BED.get(), STREAM_FALL.get()));
 
