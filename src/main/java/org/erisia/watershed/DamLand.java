@@ -193,7 +193,7 @@ final class DamLand implements Detour.Land {
     /** Does the block at p hold a stream back: as wide as the block, at least half high, and not tagged as a culvert? */
     static boolean blocks(ServerLevel level, BlockPos p) {
         BlockState s = level.getBlockState(p);
-        if (s.isAir() || s.is(Dams.LETS_THROUGH) || s.is(Registry.STREAM_BED.get())) return false;
+        if (s.isAir() || s.is(Registry.LETS_THROUGH) || s.is(Registry.STREAM_BED.get())) return false;
         var c = s.getCollisionShape(level, p);
         return !c.isEmpty() && c.min(Direction.Axis.X) <= 0 && c.max(Direction.Axis.X) >= 1 && c.min(Direction.Axis.Z) <= 0
             && c.max(Direction.Axis.Z) >= 1 && c.min(Direction.Axis.Y) <= 0.5 && c.max(Direction.Axis.Y) >= 0.5;
@@ -298,7 +298,7 @@ final class DamLand implements Detour.Land {
         int at = y < cellY || y >= cellY + CELLS_HIGH ? -1 : (y - cellY) * SIZE * SIZE + i;
         if (at >= 0 && cells[at] != 0) return cells[at];
         BlockState s = state(i, y);
-        byte c = s.is(Dams.LETS_THROUGH) && s.hasProperty(BlockStateProperties.HORIZONTAL_AXIS) ? s.getValue(BlockStateProperties.HORIZONTAL_AXIS) == Direction.Axis.X ? PIPE_X : PIPE_Z
+        byte c = s.is(Registry.LETS_THROUGH) && s.hasProperty(BlockStateProperties.HORIZONTAL_AXIS) ? s.getValue(BlockStateProperties.HORIZONTAL_AXIS) == Direction.Axis.X ? PIPE_X : PIPE_Z
             : open(s) && !(planted(b -> state(i, b.getY()), pos(i, y), s, placed)) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
         if (at >= 0) cells[at] = c;
         return c;
@@ -312,7 +312,7 @@ final class DamLand implements Detour.Land {
 
     /** Nothing there, a wild plant or thin snow, our own water, or a culvert. */
     static boolean open(BlockState s) {
-        return s.isAir() || s.is(Dams.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_POOL.get())
+        return s.isAir() || s.is(Registry.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_POOL.get())
             || (Watershed.clearable(s) || wild(s)) && s.getFluidState().isEmpty() && !s.hasBlockEntity() && !s.is(BlockTags.CROPS);
     }
 

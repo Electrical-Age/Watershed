@@ -44,7 +44,7 @@ final class PipeWater extends DelegateBlockStateModel {
         super.collectParts(level, pos, state, random, parts);
         if (level.getBlockState(pos.below()).is(Registry.STREAM_BED.get())) return;
         float a = end(level, pos, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.NEGATIVE)), b = end(level, pos, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE));
-        float y = Math.min(a, b);
+        float y = a < 0 ? b : b < 0 ? a : Math.min(a, b);   // (of a very long pipe the near end tells)
         if (y <= 0) return;
         boolean x = axis == Direction.Axis.X;
         QuadCollection.Builder qb = new QuadCollection.Builder();
@@ -62,7 +62,7 @@ final class PipeWater extends DelegateBlockStateModel {
         parts.add(new SimpleModelWrapper(qb.build(), false, water));
     }
 
-    /** How high the water past the pipe's end in direction d stands in it; 0 for none. */
+    /** How high the water past the pipe's end in direction d stands in it; 0 for none, -1 if the end is too far to see. */
     private float end(BlockAndTintGetter level, BlockPos pos, Direction d) {
         BlockState pipe = level.getBlockState(pos);
         BlockPos p = pos;
@@ -72,11 +72,12 @@ final class PipeWater extends DelegateBlockStateModel {
             if (s.is(pipe.getBlock())) continue;
             if (s.is(Registry.STREAM_POOL.get())) return s.getValue(StreamPoolBlock.PART) == StreamPoolBlock.Part.FILM ? FILM : ROOF;
             if (s.is(Registry.STREAM_FALL.get())) return ROOF;
+            if (s.canOcclude()) return 0;
             BlockState below = level.getBlockState(p.below());
             return below.is(Registry.STREAM_BED.get()) || below.is(Registry.STREAM_POOL.get()) && below.getValue(StreamPoolBlock.PART) == StreamPoolBlock.Part.TOP
                 || below.is(Registry.STREAM_FALL.get()) && below.getValue(StreamFallBlock.TOP) ? FILM : 0;
         }
-        return 0;
+        return -1;
     }
 
     @Override

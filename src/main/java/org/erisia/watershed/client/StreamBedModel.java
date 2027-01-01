@@ -300,7 +300,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             boolean leaves = leaves(pieces, d);
             BlockPos n = pos.relative(d);
             BlockState ns = level.getBlockState(n), up = level.getBlockState(n.above());
-            if (stream(ns) || stream(up) || leaves && ends(level, pos, d)) continue;
+            if (stream(ns) || stream(up) || pipe(up) || leaves && ends(level, pos, d)) continue;
             out[d.get3DDataValue()] = ns.canOcclude();
         }
         return out;
@@ -309,6 +309,11 @@ public final class StreamBedModel implements DynamicBlockStateModel {
     static boolean stream(BlockState s) {
         return s.is(org.erisia.watershed.Registry.STREAM_BED.get()) || s.is(org.erisia.watershed.Registry.STREAM_FALL.get())
             || s.is(org.erisia.watershed.Registry.STREAM_POOL.get());
+    }
+
+    /** A culvert: the stream runs on in it (PipeWater). */
+    static boolean pipe(BlockState s) {
+        return s.is(org.erisia.watershed.Registry.LETS_THROUGH);
     }
 
     /** Does a piece's middle line (cut with a margin round the block) cross side d, and not just by a corner? */
@@ -329,7 +334,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
     static boolean ends(BlockAndTintGetter level, BlockPos pos, Direction d) {
         BlockPos n = pos.relative(d);
         BlockState ns = level.getBlockState(n), up = level.getBlockState(n.above());
-        return !stream(ns) && !stream(up) && ns.canOcclude() && !up.isSolidRender() && up.getFluidState().isEmpty();
+        return !stream(ns) && !stream(up) && !pipe(up) && ns.canOcclude() && !up.isSolidRender() && up.getFluidState().isEmpty();
     }
 
     /** A ragged bank a few pixels wide along side d. */

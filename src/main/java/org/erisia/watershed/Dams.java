@@ -70,7 +70,6 @@ import java.util.UUID;
  */
 final class Dams {
     /** Blocks on a stream that let it through (Trainmod's culverts). */
-    static final TagKey<Block> LETS_THROUGH = TagKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath(Watershed.MODID, "lets_streams_through"));
     /** Ticks per step of the water (vanilla's pace), between looks at what waits, between plans of one dam after another, and of an undecided one. */
     private static final int PACE = 5, LOOK = 20, TURN = 200, RETRY = 100;
     /** Waiting blocks of one chunk, and chunks of streams, looked at at once. */
@@ -565,7 +564,7 @@ final class Dams {
         int home = way.end() == Detour.End.HOME ? way.path().getLast().column() : -1;
         Cut cut = new Cut(land.here, land.cx, land.cz, home < 0 ? Optional.empty() : Optional.of(land.owner[home]),
             home < 0 ? Optional.empty() : Optional.of(land.pos(home, land.bedLevel(home))));
-        Map<BlockPos, Claim> claims = DamWater.lay(land, way, p -> bedWas(level, data, p));
+        Map<BlockPos, Claim> claims = DamWater.lay(land, way, p -> bedWas(level, data, p), i -> cut.wet(land.owner[i], land.x(i), land.z(i)));
         boolean first = d.end == Detour.End.UNKNOWN, stuck = way.end() == Detour.End.NONE && d.end != Detour.End.NONE;
         if (!first && d.end == way.end() && d.cut.equals(cut) && d.claims.equals(claims)) {
             watch(d);
@@ -758,6 +757,13 @@ final class Dams {
         return pooled(e) && !cur.is(Registry.STREAM_POOL.get()) && cur.getFluidState().is(FluidTags.WATER) && !cur.hasProperty(BlockStateProperties.WATERLOGGED);
     }
 
+    /** Is the block at p one of the water's where nothing was before? Then it drops nothing. */
+    static boolean made(ServerLevel level, BlockPos p) {
+        if (level.dimension() != Level.OVERWORLD || Watershed.network == null) return false;
+        Entry e = Data.get(level).ledger.get(p);
+        return e != null && DamLand.open(e.was.state);
+    }
+
     private static void write(Data data, Entry e) {
         data.ledger.put(e.pos, e);
         data.setDirty();
@@ -829,15 +835,15 @@ final class Dams {
 
     /** May the water have this block, which it never had before? */
     private static boolean yields(BlockState cur, BlockState to) {
-        if (to.is(Registry.STREAM_BED.get())) return cur.is(Registry.STREAM_BED.get()) || DamLand.natural(cur) || DamLand.open(cur) && !cur.is(LETS_THROUGH);
-        return DamLand.open(cur) && !cur.is(LETS_THROUGH) || cur.is(Registry.STREAM_BED.get());
+        if (to.is(Registry.STREAM_BED.get())) return cur.is(Registry.STREAM_BED.get()) || DamLand.natural(cur) || DamLand.open(cur) && !cur.is(Registry.LETS_THROUGH);
+        return DamLand.open(cur) && !cur.is(Registry.LETS_THROUGH) || cur.is(Registry.STREAM_BED.get());
     }
 
     /** The block expected there, give or take what grows by itself: grass on dirt, a plant or snow in the open. */
     private static boolean alike(BlockState is, BlockState expected) {
         if (is.is(expected.getBlock())) return true;
         if (DamLand.open(is) && DamLand.open(expected))
-            return !is.is(Registry.STREAM_FALL.get()) && !is.is(Registry.STREAM_POOL.get()) && !is.is(LETS_THROUGH);
+            return !is.is(Registry.STREAM_FALL.get()) && !is.is(Registry.STREAM_POOL.get()) && !is.is(Registry.LETS_THROUGH);
         return DamLand.earth(is) && DamLand.earth(expected);
     }
 

@@ -31,16 +31,21 @@ final class DamWater {
     /** The bed entities' contents, read from the world as they were. */
     private final java.util.function.Function<BlockPos, Optional<Dams.Bed>> bedWas;
     private final Map<BlockPos, Dams.Claim> claims = new LinkedHashMap<>();
+    /** Where the old stream runs again below the dam, by column. */
+    private final java.util.function.IntPredicate wet;
+    /** Only the new bed's water in the old bed's next column: it lies above where the water comes back. */
+    private boolean ends;
     private int step;
 
-    private DamWater(DamLand land, Detour.Way way, java.util.function.Function<BlockPos, Optional<Dams.Bed>> bedWas) {
+    private DamWater(DamLand land, Detour.Way way, java.util.function.Function<BlockPos, Optional<Dams.Bed>> bedWas, java.util.function.IntPredicate wet) {
+        this.wet = wet;
         this.land = land;
         this.way = way;
         this.bedWas = bedWas;
     }
 
-    static Map<BlockPos, Dams.Claim> lay(DamLand land, Detour.Way way, java.util.function.Function<BlockPos, Optional<Dams.Bed>> bedWas) {
-        DamWater w = new DamWater(land, way, bedWas);
+    static Map<BlockPos, Dams.Claim> lay(DamLand land, Detour.Way way, java.util.function.Function<BlockPos, Optional<Dams.Bed>> bedWas, java.util.function.IntPredicate wet) {
+        DamWater w = new DamWater(land, way, bedWas, wet);
         w.pond();
         if (way.path().size() > 1) w.bed();
         return w.claims;
@@ -53,7 +58,7 @@ final class DamWater {
     /** The plant at y goes, both halves, and all of a reed from there up. */
     private void clear(int i, int y) {
         BlockState s = land.state(i, y);
-        if (s.isAir() || !DamLand.open(s) || s.is(Dams.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || claims.containsKey(land.pos(i, y))) return;
+        if (s.isAir() || !DamLand.open(s) || s.is(Registry.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || claims.containsKey(land.pos(i, y))) return;
         set(land.pos(i, y), Blocks.AIR.defaultBlockState(), null);
         if (s.getBlock() instanceof DoublePlantBlock) clear(i, s.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.LOWER ? y + 1 : y - 1);
         if (s.getBlock() instanceof SugarCaneBlock && land.state(i, y + 1).is(s.getBlock())) clear(i, y + 1);
@@ -66,7 +71,7 @@ final class DamWater {
         for (var p : pools) {
             int i = p.column();
             for (int y = p.floor() + 1; y <= p.top(); y++)
-                if (!land.state(i, y).is(Dams.LETS_THROUGH)) set(land.pos(i, y), pool(y == p.top() ? StreamPoolBlock.Part.TOP : StreamPoolBlock.Part.FULL), null);
+                if (!land.state(i, y).is(Registry.LETS_THROUGH)) set(land.pos(i, y), pool(y == p.top() ? StreamPoolBlock.Part.TOP : StreamPoolBlock.Part.FULL), null);
             if (land.open(i, p.top() + 1)) clear(i, p.top() + 1);
             if (++n % each == 0) step++;
         }
@@ -104,7 +109,7 @@ final class DamWater {
             if (path.get(k).still()) continue;
             Direction in = k == 0 ? null : side(i, path.get(k - 1).column());
             column(i, lv, before, in, line, width, laid);
-            if (land.state(i, lv + 1).is(Dams.LETS_THROUGH)) continue;   // (in a pipe)
+            if (land.state(i, lv + 1).is(Registry.LETS_THROUGH)) continue;   // (in a pipe)
             // and as wide as the stream, where the ground beside it is as high
             for (int dx = -reach; dx <= reach; dx++)
                 for (int dz = -reach; dz <= reach; dz++) {
@@ -115,7 +120,9 @@ final class DamWater {
                     boolean old = k == path.size() - 1 && on != null && land.goal(n, lv);
                     if (d > width / 2 || !old && !beside(n, lv)) continue;
                     int over = in != null && before > lv && laid.getOrDefault(next(n, in), lv) == before ? before : lv;
+                    ends = old && !wet.test(n);
                     column(n, lv, over, in, line, width, laid);
+                    ends = false;
                 }
         }
     }
@@ -126,7 +133,7 @@ final class DamWater {
 
     /** May the bed beside the path take in column n: flat soil at its level, with no lower side to run out at? */
     private boolean beside(int n, int y) {
-        if (!land.known(n) || land.shut(n) || land.bedLevel(n) != DamLand.NO_BED || land.water(n, y) || !land.soil(n, y) || !land.open(n, y + 1) || land.state(n, y + 1).is(Dams.LETS_THROUGH)) return false;
+        if (!land.known(n) || land.shut(n) || land.bedLevel(n) != DamLand.NO_BED || land.water(n, y) || !land.soil(n, y) || !land.open(n, y + 1) || land.state(n, y + 1).is(Registry.LETS_THROUGH)) return false;
         for (Direction d : Direction.Plane.HORIZONTAL) if (!land.known(next(n, d)) || !land.full(next(n, d), y)) return false;
         return true;
     }
@@ -141,7 +148,7 @@ final class DamWater {
         boolean falls = over > y, film = false;
         if (ground.is(Registry.STREAM_BED.get())) {
             Dams.Bed old = bedWas.apply(b).orElse(new Dams.Bed(Optional.empty(), List.of(), 1));
-            List<Float> all = new ArrayList<>(old.pieces());
+            List<Float> all = new ArrayList<>(ends ? List.of() : old.pieces());
             all.addAll(pieces);
             set(b, ground, new Dams.Bed(old.host(), all, falls ? 2 : old.speed()));
         } else if (!ground.getFluidState().isEmpty() || land.water(i, y)) return;   // (the lake it ends in)
@@ -149,16 +156,16 @@ final class DamWater {
             if (over - y >= 2 || Shaper.rocky(ground) || ground.is(BlockTags.SNOW) || ground.is(BlockTags.ICE)) ground = Blocks.GRAVEL.defaultBlockState();
             set(b, Registry.STREAM_BED.get().defaultBlockState(), new Dams.Bed(Optional.of(ground), pieces, falls ? 2 : 1));
             clear(i, y + 1);
-        } else if (land.open(i, y) && ground.getFluidState().isEmpty() && !ground.is(Dams.LETS_THROUGH) && land.state(i, y + 1).is(Dams.LETS_THROUGH)) {
-            // (under a pipe over a gap: it has no floor of its own)
-            set(b, Registry.STREAM_BED.get().defaultBlockState(), new Dams.Bed(Optional.of(Blocks.DIRT.defaultBlockState()), pieces, 1));
+        } else if (land.open(i, y) && ground.getFluidState().isEmpty() && !ground.is(Registry.LETS_THROUGH) && land.state(i, y + 1).is(Registry.LETS_THROUGH)) {
+            // (under a pipe over a gap: it has no floor of its own; Dams.made: it drops nothing)
+            set(b, Registry.STREAM_BED.get().defaultBlockState(), new Dams.Bed(Optional.of(Blocks.GRAVEL.defaultBlockState()), pieces, 1));
         } else film = true;
-        if (film && !falls && land.open(i, y + 1) && !land.state(i, y + 1).is(Dams.LETS_THROUGH)) {
+        if (film && !falls && land.open(i, y + 1) && !land.state(i, y + 1).is(Registry.LETS_THROUGH)) {
             set(b.above(), pool(StreamPoolBlock.Part.FILM), null);
             clear(i, y + 2);
         }
         for (int f = y + 1; f <= over && land.open(i, f); f++) {
-            if (land.state(i, f).is(Registry.STREAM_FALL.get()) || land.state(i, f).is(Dams.LETS_THROUGH)) continue;
+            if (land.state(i, f).is(Registry.STREAM_FALL.get()) || land.state(i, f).is(Registry.LETS_THROUGH)) continue;
             clear(i, f);
             set(land.pos(i, f), Registry.STREAM_FALL.get().defaultBlockState().setValue(StreamFallBlock.FACING, in).setValue(StreamFallBlock.TOP, f == over),
                 new Dams.Bed(Optional.empty(), pieces, 1));

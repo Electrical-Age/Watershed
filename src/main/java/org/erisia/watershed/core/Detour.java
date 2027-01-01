@@ -256,10 +256,10 @@ public final class Detour {
         return land.wall(i, y, true) || land.wall(i, y, false);
     }
 
-    /** Does no pipe's side stand between columns i and n at cell y, where i's floor is f? (Two pipes side by side are one.) */
+    /** Does no pipe's side stand between columns i and n at cell y, where i's floor is f? (Two pipes side by side are one; from the top of the ground at a pipe's end nothing gets in.) */
     private boolean free(int i, int f, int n, int y, boolean x) {
         boolean in = land.wall(n, y, x);
-        return y > f ? land.wall(i, y, x) == in : !in && !land.wall(i, f + 1, x) && !(pipe(i, f) && pipe(n, f));
+        return y > f ? land.wall(i, y, x) == in : !pipe(n, f) && !land.wall(i, f + 1, x);
     }
 
     /**
@@ -275,7 +275,7 @@ public final class Detour {
             else if (!land.full(n, level) && !land.wall(i, level + 1, x)) {
                 // (from the ground into a pipe that bridges a gap, and along it)
                 if (level == f && pipe(n, f + 1) && !land.wall(n, f + 1, x)) return List.of(f);
-                if (pipe(n, level) && !pipe(n, level + 1) && !(level == f && free(i, f, n, f, x))) floors.add(level);
+                if (pipe(n, level) && !pipe(n, level + 1)) floors.add(level);
             }
         }
         int last = Integer.MAX_VALUE;   // (the floor of the cells already looked at)

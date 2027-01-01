@@ -49,7 +49,7 @@ public class StreamBedBlock extends Block implements EntityBlock {
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
         if (!level.isClientSide() && !player.isCreative() && level.getBlockEntity(pos) instanceof StreamBedEntity e && e.host != null
-            && level instanceof net.minecraft.server.level.ServerLevel sl)
+            && level instanceof net.minecraft.server.level.ServerLevel sl && !Dams.made(sl, pos))
             Block.dropResources(e.host, sl, pos, null, player, player.getMainHandItem());
         return super.playerWillDestroy(level, pos, state, player);
     }

@@ -35,7 +35,8 @@ public final class WatershedClient {
             net.minecraft.core.registries.BuiltInRegistries.BLOCK.getOptional(net.minecraft.resources.Identifier.fromNamespaceAndPath("trainmod", "culvert")).ifPresent(culvert -> {
                 var water = e.getMaterialBaker().get(new net.minecraft.client.resources.model.sprite.Material(net.minecraft.resources.Identifier.withDefaultNamespace("block/water_still")), () -> "watershed:pipe_water");
                 for (var s : culvert.getStateDefinition().getPossibleStates())
-                    e.getBakingResult().blockStateModels().computeIfPresent(s, (k, m) -> new PipeWater(m, s.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_AXIS), water));
+                    if (s.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_AXIS))
+                        e.getBakingResult().blockStateModels().computeIfPresent(s, (k, m) -> new PipeWater(m, s.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_AXIS), water));
             }));
         // tint 0: the ground's own (a grass top's green: the only tinted ground block it replaces); tint 1: the biome's water;
         // tint 2: the floor's shade by the biome (floorShade); tint 3: a lily pad's green

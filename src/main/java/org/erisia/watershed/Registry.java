@@ -8,6 +8,9 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 public final class Registry {
+    /** What a stream runs through: culverts, pipes along their HORIZONTAL_AXIS. */
+    public static final net.minecraft.tags.TagKey<net.minecraft.world.level.block.Block> LETS_THROUGH = net.minecraft.tags.TagKey.create(
+        net.minecraft.core.registries.Registries.BLOCK, net.minecraft.resources.Identifier.fromNamespaceAndPath(Watershed.MODID, "lets_streams_through"));
     private Registry() {
     }
 

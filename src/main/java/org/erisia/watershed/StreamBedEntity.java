@@ -107,7 +107,7 @@ public class StreamBedEntity extends BlockEntity {
             for (int up = 0; up <= 1; up++)
                 for (BlockPos p = worldPosition.relative(d).above(up); p.distManhattan(worldPosition) < 16; p = p.relative(d)) {
                     BlockState s = level.getBlockState(p);
-                    if (!s.is(Dams.LETS_THROUGH)) break;
+                    if (!s.is(Registry.LETS_THROUGH)) break;
                     level.sendBlockUpdated(p, s, s, Block.UPDATE_CLIENTS);
                 }
     }

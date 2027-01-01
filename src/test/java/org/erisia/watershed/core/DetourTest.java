@@ -388,4 +388,20 @@ class DetourTest {
         assertEquals(End.HOME, w.end(), w.why());
         assertTrue(passes(w, at(D + 2, D + 2)), "through the pipe");
     }
+
+    /** A block at a pipe's end closes it, also when the pond stands as high as the block. */
+    @Test
+    void aBlockAtThePipesEnd() {
+        for (boolean plug : new boolean[]{false, true}) {
+            Plain p = Plain.valley(80);
+            p.set(D - 2, D, 64);
+            for (int x = D; x < D + 2; x++) {
+                p.cells.put(66L << 32 | at(x, D), true);
+                p.pipes.put(66L << 32 | at(x, D), true);
+                for (int y = 60; y < 90; y++) if (y != 66) p.cells.put((long) y << 32 | at(x, D), false);
+            }
+            if (plug) p.cells.put(66L << 32 | S, false);
+            assertEquals(plug ? End.NONE : End.HOME, find(p).end());
+        }
+    }
 }

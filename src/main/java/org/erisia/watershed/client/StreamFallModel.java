@@ -108,7 +108,7 @@ public final class StreamFallModel implements DynamicBlockStateModel {
     /** A pixel's width of water falling just inside side d, a pixel from a along it. */
     private void front(MutableQuad q, QuadCollection.Builder qb, Direction d, float a) {
         boolean x = d.getAxis() == Direction.Axis.X;
-        float n = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 - 0.5f / 16 : 0.5f / 16, b = a + 1 / 16f;
+        float n = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 - 0.05f / 16 : 0.05f / 16, b = a + 1 / 16f;
         q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.TRANSLUCENT).setTintIndex(1).setColor(0xFFD4D4D4);
         q.setCubeFace(d, x ? n : a, 0, x ? a : n, x ? n : b, 1, x ? b : n);
         q.bakeUvsFromPosition();
