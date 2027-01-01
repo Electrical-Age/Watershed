@@ -40,7 +40,7 @@ import java.util.function.Function;
  * The land round a dam as Detour sees it: a window of columns numbered z * SIZE + x, with every block the dams' water changed
  * (Dams' ledger) as it was before. Also finds what blocks the stream there.
  */
-final class DamLand implements Detour.Land {
+public final class DamLand implements Detour.Land {
     static final int HALF = 56, SIZE = 2 * HALF;
     /** No stream bed in the column. */
     static final int NO_BED = Integer.MIN_VALUE;
@@ -311,7 +311,7 @@ final class DamLand implements Detour.Land {
     }
 
     /** Nothing there, a wild plant or thin snow, our own water, or a culvert. */
-    static boolean open(BlockState s) {
+    public static boolean open(BlockState s) {
         return s.isAir() || s.is(Registry.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_POOL.get())
             || (Watershed.clearable(s) || wild(s)) && s.getFluidState().isEmpty() && !s.hasBlockEntity() && !s.is(BlockTags.CROPS);
     }

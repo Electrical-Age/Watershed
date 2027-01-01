@@ -14,7 +14,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.RegistryOps;
@@ -23,12 +22,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -69,7 +66,6 @@ import java.util.UUID;
  * order. A block that is neither as it was nor as we left it is somebody's, and stays. network.bin stays as computed.
  */
 final class Dams {
-    /** Blocks on a stream that let it through (Trainmod's culverts). */
     /** Ticks per step of the water (vanilla's pace), between looks at what waits, between plans of one dam after another, and of an undecided one. */
     private static final int PACE = 5, LOOK = 20, TURN = 200, RETRY = 100;
     /** Waiting blocks of one chunk, and chunks of streams, looked at at once. */
@@ -564,7 +560,8 @@ final class Dams {
         int home = way.end() == Detour.End.HOME ? way.path().getLast().column() : -1;
         Cut cut = new Cut(land.here, land.cx, land.cz, home < 0 ? Optional.empty() : Optional.of(land.owner[home]),
             home < 0 ? Optional.empty() : Optional.of(land.pos(home, land.bedLevel(home))));
-        Map<BlockPos, Claim> claims = DamWater.lay(land, way, p -> bedWas(level, data, p), i -> cut.wet(land.owner[i], land.x(i), land.z(i)));
+        Set<Network.Segment> dried = below(cut, Set.of());
+        Map<BlockPos, Claim> claims = DamWater.lay(land, way, p -> bedWas(level, data, p), i -> !dried.contains(land.owner[i]) || cut.wet(land.owner[i], land.x(i), land.z(i)));
         boolean first = d.end == Detour.End.UNKNOWN, stuck = way.end() == Detour.End.NONE && d.end != Detour.End.NONE;
         if (!first && d.end == way.end() && d.cut.equals(cut) && d.claims.equals(claims)) {
             watch(d);

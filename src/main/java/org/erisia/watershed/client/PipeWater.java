@@ -15,6 +15,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.client.model.DelegateBlockStateModel;
 import net.neoforged.neoforge.client.model.quad.MutableQuad;
+import org.erisia.watershed.DamLand;
 import org.erisia.watershed.Registry;
 import org.erisia.watershed.StreamFallBlock;
 import org.erisia.watershed.StreamPoolBlock;
@@ -44,7 +45,7 @@ final class PipeWater extends DelegateBlockStateModel {
         super.collectParts(level, pos, state, random, parts);
         if (level.getBlockState(pos.below()).is(Registry.STREAM_BED.get())) return;
         float a = end(level, pos, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.NEGATIVE)), b = end(level, pos, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE));
-        float y = a < 0 ? b : b < 0 ? a : Math.min(a, b);   // (of a very long pipe the near end tells)
+        float y = a < 0 ? Math.min(b, FILM) : b < 0 ? Math.min(a, FILM) : Math.min(a, b);   // (of a very long pipe the near end tells, and no more than a film)
         if (y <= 0) return;
         boolean x = axis == Direction.Axis.X;
         QuadCollection.Builder qb = new QuadCollection.Builder();
@@ -72,7 +73,7 @@ final class PipeWater extends DelegateBlockStateModel {
             if (s.is(pipe.getBlock())) continue;
             if (s.is(Registry.STREAM_POOL.get())) return s.getValue(StreamPoolBlock.PART) == StreamPoolBlock.Part.FILM ? FILM : ROOF;
             if (s.is(Registry.STREAM_FALL.get())) return ROOF;
-            if (s.canOcclude()) return 0;
+            if (!DamLand.open(s) && !s.getCollisionShape(level, p).isEmpty()) return 0;   // (closed, as for the server)
             BlockState below = level.getBlockState(p.below());
             return below.is(Registry.STREAM_BED.get()) || below.is(Registry.STREAM_POOL.get()) && below.getValue(StreamPoolBlock.PART) == StreamPoolBlock.Part.TOP
                 || below.is(Registry.STREAM_FALL.get()) && below.getValue(StreamFallBlock.TOP) ? FILM : 0;
