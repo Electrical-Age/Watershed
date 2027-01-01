@@ -48,6 +48,7 @@ final class DamGameTests {
         TESTS.put("round_the_dam", DamGameTests::roundTheDam);
         TESTS.put("over_the_dam", DamGameTests::overTheDam);
         TESTS.put("at_a_fall", DamGameTests::atAFall);
+        TESTS.put("a_dirt_dam", DamGameTests::aDirtDam);
         TESTS.put("no_way_then_a_culvert", DamGameTests::noWayThenACulvert);
         TESTS.put("blocks_in_the_water_stay", DamGameTests::blocksInTheWaterStay);
         TESTS.put("any_order_and_restarts", DamGameTests::anyOrderAndRestarts);
@@ -279,6 +280,30 @@ final class DamGameTests {
         p.check(p.state(DAM - 1, p.bed(DAM) + 3, MID).isAir(), "and no higher");
         p.sound(new java.util.HashSet<>(wall));
         p.gone(wall);
+        p.run();
+        p.asBefore("the dam gone");
+    }
+
+    /** Dirt is the land's own, unless somebody was seen placing it: a wall built a block at a time, doubled, and half taken down. */
+    private static void aDirtDam(Plot p) {
+        List<BlockPos> first = new ArrayList<>(), second = new ArrayList<>();
+        for (int dx = 0; dx < 2; dx++)
+            for (int z = MID - 4; z <= MID + 4; z++) {
+                BlockPos b = p.at(DAM + dx, p.bed(DAM) + 1, z);
+                p.place(b, Blocks.DIRT);
+                p.run();
+                (dx == 0 ? first : second).add(b);
+            }
+        p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
+        for (int i = 0; i < second.size(); i++) {
+            p.gone(List.of(first.get(i)));
+            p.run();
+            p.only();
+        }
+        p.gone(List.of(second.get(4)));
+        p.run();
+        p.check(Dams.Data.get(p.level).dams.isEmpty(), "open in the middle");
+        p.gone(second);
         p.run();
         p.asBefore("the dam gone");
     }

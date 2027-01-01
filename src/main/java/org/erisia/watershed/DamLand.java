@@ -5,6 +5,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -43,10 +44,16 @@ final class DamLand implements Detour.Land {
     final int ox, oz;
     private final int cx0, cz0, chunksWide;
     private final LevelChunk[] chunks;
-    private final List<BoundingBox> structures = new ArrayList<>();
+    /** The structures' boxes by chunk, looked up where the water gets. */
+    private final Map<LevelChunk, List<BoundingBox>> structures = new HashMap<>();
     final Network.Segment[] owner = new Network.Segment[SIZE * SIZE];
     private final int[] bedY = new int[SIZE * SIZE];
     private final byte[] known = new byte[SIZE * SIZE], shut = new byte[SIZE * SIZE];
+    /** What the cells from cellY up are, read on demand: OPEN, FULL, FRAIL or OTHER; 0 not read yet. */
+    private final byte[] cells = new byte[SIZE * SIZE * CELLS_HIGH];
+    private final int cellY;
+    private static final int CELLS_HIGH = 64;
+    private static final byte OPEN = 1, FULL = 2, FRAIL = 3, OTHER = 4;
     private final Map<Long, List<Network.Segment>> starts = new HashMap<>(), ends = new HashMap<>();
     private Set<Network.Segment> up = Set.of(), down = Set.of();
     /** The segment the dam stands on, its blocked columns and the blocks in them, and the dam's middle and the way downstream. */
@@ -61,6 +68,7 @@ final class DamLand implements Detour.Land {
         this.was = was;
         ox = mid.getX() - HALF;
         oz = mid.getZ() - HALF;
+        cellY = mid.getY() - CELLS_HIGH / 2;
         cx0 = ox >> 4;
         cz0 = oz >> 4;
         chunksWide = SIZE / 16 + 1;
@@ -69,10 +77,7 @@ final class DamLand implements Detour.Land {
         Set<Network.Segment> segs = new LinkedHashSet<>();
         for (int a = 0; a < chunksWide; a++)
             for (int b = 0; b < chunksWide; b++) {
-                LevelChunk c = chunks[b * chunksWide + a] = level.getChunkSource().getChunkNow(cx0 + a, cz0 + b);
-                if (c != null)
-                    for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s -> true))
-                        for (var box : Watershed.keepDry(st)) if (!structures.contains(box)) structures.add(box);
+                chunks[b * chunksWide + a] = level.getChunkSource().getChunkNow(cx0 + a, cz0 + b);
                 for (var s : Watershed.network.segmentsIn(cx0 + a, cz0 + b)) if (s.width() >= 0 && !Float.isNaN(s.y())) segs.add(s);
             }
         double[] best = new double[SIZE * SIZE];
@@ -192,8 +197,9 @@ final class DamLand implements Detour.Land {
         return y0 > y && y0 <= top && blocks(level, pos(i, y0)) ? pos(i, y0) : null;
     }
 
-    /** Finds the dam the block at p belongs to. Null if it holds the stream back, or why not. */
-    String dam(BlockPos p) {
+    /** Finds the dam the block at p belongs to. Null if it holds the stream back, or why not. placed: blocks known to be
+     *  somebody's; so is anything that isn't natural. */
+    String dam(BlockPos p, Set<BlockPos> placed) {
         if (!blocks(level, p)) return "That block doesn't hold water back.";
         int at = at(p.getX(), p.getZ());
         if (owner[at] == null || bedLevel(at) == NO_BED) return "No stream there.";
@@ -227,7 +233,10 @@ final class DamLand implements Detour.Land {
             cz += (z(i) + 0.5) / columns.size();
         }
         if (flows(columns)) return "The stream still gets past.";
-        return flows(Set.of()) ? null : "The stream was already cut here.";
+        // (a bed can run under a ledge of the land's own: that is no dam)
+        Set<Integer> natural = new HashSet<>();
+        for (BlockPos b : blocks) if (!placed.contains(b) && Watershed.naturalBlock(level.getBlockState(b))) natural.add(at(b.getX(), b.getZ()));
+        return flows(natural) ? null : "The stream was already cut here.";
     }
 
     /** Does the water get from above the dam to below it through the stream's own columns, but for those closed? */
@@ -267,9 +276,18 @@ final class DamLand implements Detour.Land {
         return chunk(i).getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x(i) & 15, z(i) & 15);
     }
 
+    private byte cell(int i, int y) {
+        int at = y < cellY || y >= cellY + CELLS_HIGH ? -1 : (y - cellY) * SIZE * SIZE + i;
+        if (at >= 0 && cells[at] != 0) return cells[at];
+        BlockState s = state(i, y);
+        byte c = open(s) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
+        if (at >= 0) cells[at] = c;
+        return c;
+    }
+
     @Override
     public boolean open(int i, int y) {
-        return open(state(i, y));
+        return cell(i, y) == OPEN;
     }
 
     /** Nothing there, a wild plant or thin snow, our own water, or a culvert. */
@@ -280,14 +298,12 @@ final class DamLand implements Detour.Land {
 
     @Override
     public boolean full(int i, int y) {
-        BlockState s = state(i, y);
-        return !open(s) && s.getFluidState().isEmpty() && !s.getCollisionShape(level, pos(i, y)).isEmpty();
+        return cell(i, y) == FULL;
     }
 
     @Override
     public boolean frail(int i, int y) {
-        BlockState s = state(i, y);
-        return !open(s) && s.getFluidState().isEmpty() && s.getCollisionShape(level, pos(i, y)).isEmpty();
+        return cell(i, y) == FRAIL;
     }
 
     @Override
@@ -303,10 +319,22 @@ final class DamLand implements Detour.Land {
             && s.getFluidState().isEmpty() && (s.isCollisionShapeFullBlock(level, pos(i, y)) || s.is(Blocks.MUD));   // (the painter's own banks)
     }
 
+    /** (only those whose start is loaded: reading it from disk took 200 ms, and who stands in a village has it loaded) */
+    private List<BoundingBox> structures(LevelChunk c) {
+        List<BoundingBox> out = new ArrayList<>();
+        c.getAllReferences().forEach((structure, from) -> from.forEach((long k) -> {
+            LevelChunk start = level.getChunkSource().getChunkNow(ChunkPos.getX(k), ChunkPos.getZ(k));
+            var st = start == null ? null : start.getStartForStructure(structure);
+            if (st != null && st.isValid()) out.addAll(Watershed.keepDry(st));
+        }));
+        return out;
+    }
+
     /** A generated structure's ground, but for a stream that runs through it. */
     @Override
     public boolean shut(int i) {
-        if (shut[i] == 0) shut[i] = (byte) (bedLevel(i) == NO_BED && Watershed.inStructure(structures, x(i), top(i), z(i)) ? 1 : 2);
+        if (shut[i] == 0) shut[i] = (byte) (bedLevel(i) == NO_BED
+            && Watershed.inStructure(structures.computeIfAbsent(chunk(i), this::structures), x(i), top(i), z(i)) ? 1 : 2);
         return shut[i] == 1;
     }
 
@@ -322,10 +350,10 @@ final class DamLand implements Detour.Land {
 
     @Override
     public boolean water(int i, int y) {
-        BlockState s = state(i, y);
-        if (s.getFluidState().is(FluidTags.WATER)) return openWater(i, y);
-        if (!full(i, y) || !open(i, y + 1)) return false;
-        return s.is(Registry.STREAM_BED.get()) ? !ours(i) : Lakes.active() && Lakes.lakeAt(x(i), z(i)) >= 0;
+        byte c = cell(i, y);
+        if (c == OTHER) return state(i, y).getFluidState().is(FluidTags.WATER) && openWater(i, y);
+        if (c != FULL || !open(i, y + 1)) return false;
+        return state(i, y).is(Registry.STREAM_BED.get()) ? !ours(i) : Lakes.active() && Lakes.lakeAt(x(i), z(i)) >= 0;
     }
 
     private boolean openWater(int i, int y) {

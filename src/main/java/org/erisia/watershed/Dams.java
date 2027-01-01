@@ -153,19 +153,22 @@ final class Dams {
             Codec.STRING.fieldOf("by").forGetter(d -> d.by),
             Codec.LONG.fieldOf("time").forGetter(d -> d.time),
             BlockPos.CODEC.listOf().fieldOf("blocks").forGetter(d -> d.blocks),
+            BlockPos.CODEC.listOf().fieldOf("placed").forGetter(d -> List.copyOf(d.placed)),
             Codec.STRING.fieldOf("end").forGetter(d -> d.end.name()),
             Cut.CODEC.fieldOf("cut").forGetter(d -> d.cut),
             Claimed.CODEC.listOf().fieldOf("claims").forGetter(d -> d.claims.entrySet().stream().map(e -> new Claimed(e.getKey(), e.getValue())).toList()))
-            .apply(i, (id, by, time, blocks, end, cut, claims) -> {
+            .apply(i, (id, by, time, blocks, placed, end, cut, claims) -> {
                 Map<BlockPos, Claim> m = new LinkedHashMap<>();
                 for (Claimed c : claims) m.put(c.pos, c.claim);
-                return new Dam(id, by, time, blocks, Detour.End.valueOf(end), cut, m);
+                return new Dam(id, by, time, blocks, placed, Detour.End.valueOf(end), cut, m);
             }));
 
         final int id;
         final String by;
         final long time;
         List<BlockPos> blocks;
+        /** Those we saw placed: natural ones among them belong to the dam too. */
+        final Set<BlockPos> placed;
         /** UNKNOWN: not decided yet; the stream runs on as if there were no dam. */
         Detour.End end;
         Cut cut;
@@ -176,11 +179,12 @@ final class Dams {
         /** The columns where a change may change the water's way (since this start's first plan). */
         Set<Long> seen = Set.of();
 
-        Dam(int id, String by, long time, List<BlockPos> blocks, Detour.End end, Cut cut, Map<BlockPos, Claim> claims) {
+        Dam(int id, String by, long time, List<BlockPos> blocks, Collection<BlockPos> placed, Detour.End end, Cut cut, Map<BlockPos, Claim> claims) {
             this.id = id;
             this.by = by;
             this.time = time;
             this.blocks = blocks;
+            this.placed = new HashSet<>(placed);
             this.end = end;
             this.cut = cut;
             this.claims = claims;
@@ -226,7 +230,8 @@ final class Dams {
 
     // --- this run ------------------------------------------------------------------------------------------------------
 
-    private record Placed(BlockPos pos, UUID player, String name) {
+    /** sure: somebody placed it just now; else it may be the land's own. */
+    private record Placed(BlockPos pos, UUID player, String name, boolean sure) {
     }
 
     /** Blocks just placed on or in a stream, looked at after the event (it may still be cancelled). */
@@ -270,7 +275,7 @@ final class Dams {
         Shaper.Bed b = Shaper.bedAt(Watershed.network, p.getX(), p.getZ());
         if (b == null) return;
         if (replaced.is(Registry.STREAM_FALL.get())) keepFall((ServerLevel) in, p.immutable(), replaced, b.y());
-        placed.add(new Placed(p.immutable(), who == null ? null : who.getUUID(), who == null ? "nobody" : who.getName().getString()));
+        placed.add(new Placed(p.immutable(), who == null ? null : who.getUUID(), who == null ? "nobody" : who.getName().getString(), true));
     }
 
     /** A painted fall's block that somebody's block replaces comes back when that one goes. */
@@ -318,8 +323,13 @@ final class Dams {
             for (Dam d : List.copyOf(data.dams)) remove(data, d);
         }
         Placed p = placed.poll();
-        if (p != null && Watershed.loaded(level, p.pos))
-            guarded(p.pos, () -> plan(level, data, null, p.pos, p.name, p.player == null ? null : level.getServer().getPlayerList().getPlayer(p.player)));
+        if (p != null && Watershed.loaded(level, p.pos)) {
+            // (and what was placed with it: a whole wall at once)
+            Set<BlockPos> with = new HashSet<>();
+            if (p.sure) with.add(p.pos);
+            for (Placed q : placed) if (q.sure) with.add(q.pos);
+            guarded(p.pos, () -> plan(level, data, null, p.pos, with, p.name, p.player == null ? null : level.getServer().getPlayerList().getPlayer(p.player)));
+        }
         if (t % TURN == 0 && !data.dams.isEmpty()) changed.add(data.dams.get(turn++ % data.dams.size()).id);
         for (Iterator<Integer> it = changed.iterator(); it.hasNext(); ) {
             int id = it.next();
@@ -329,7 +339,12 @@ final class Dams {
             data.dams.stream().filter(d -> d.id == id).findFirst().ifPresent(d -> guarded(d.blocks.getFirst(), () -> again(level, data, d)));
             break;   // (one a tick)
         }
-        if (t % LOOK == 0) look(level, data);
+        if (t % LOOK == 0) {
+            // (a dam can go without anybody breaking it)
+            for (Dam d : data.dams)
+                for (BlockPos q : d.blocks) if (ready(level, q) && !DamLand.blocks(level, q)) changed.add(d.id);
+            look(level, data);
+        }
         if (t % PACE != 0) return;
         for (Iterator<ArrayDeque<List<BlockPos>>> it = jobs.iterator(); it.hasNext(); ) {
             var job = it.next();
@@ -399,19 +414,21 @@ final class Dams {
     /** A dam that is there already, after something changed. */
     private static void again(ServerLevel level, Data data, Dam d) {
         for (BlockPos p : d.blocks) if (!ready(level, p)) return;
-        for (BlockPos p : d.blocks) if (DamLand.blocks(level, p) && plan(level, data, d, p, d.by, null) == null) return;
+        for (BlockPos p : d.blocks) if (DamLand.blocks(level, p) && plan(level, data, d, p, d.placed, d.by, null) == null) return;
         Watershed.LOG.info("Watershed: dam {} is open", d.describe());
         List<BlockPos> left = d.blocks;
         remove(data, d);
         // (what is left of it may still hold another stream back)
-        for (BlockPos p : left) if (DamLand.blocks(level, p)) placed.add(new Placed(p, null, d.by));
+        for (BlockPos p : left) if (DamLand.blocks(level, p)) placed.add(new Placed(p, null, d.by, false));
     }
 
     /** Plans the water behind the dam the block at pos belongs to: dam d, or a new one. Null, or why there is none. */
-    private static String plan(ServerLevel level, Data data, Dam d, BlockPos pos, String by, ServerPlayer player) {
+    private static String plan(ServerLevel level, Data data, Dam d, BlockPos pos, Set<BlockPos> sure, String by, ServerPlayer player) {
         long t0 = System.nanoTime();
         DamLand land = new DamLand(level, pos, (p, s) -> was(data, p, s));
-        String no = land.dam(pos);
+        Set<BlockPos> known = new HashSet<>(sure);
+        for (Dam o : data.dams) known.addAll(o.placed);
+        String no = land.dam(pos, known);
         if (no != null) return no;
         // (a block added to a dam, or two dams grown together: the oldest goes on)
         Set<BlockPos> blocks = new HashSet<>(land.blocks);
@@ -429,13 +446,16 @@ final class Dams {
         int start = land.start();
         if (start < 0) return "No stream above the dam.";
         Detour.Way way = StasisCompat.landRunning(level, pos) ? Detour.find(land, DamLand.SIZE, start, land.bedLevel(start))
-            : new Detour.Way(Detour.End.UNKNOWN, new int[0], Map.of(), Map.of(), Set.of());
+            : new Detour.Way(Detour.End.UNKNOWN, new int[0], Map.of(), Map.of(), Set.of(), "time stands still");
         if (isNew) {
-            d = new Dam(data.next++, by, level.getGameTime(), List.copyOf(land.blocks), Detour.End.UNKNOWN,
+            d = new Dam(data.next++, by, level.getGameTime(), List.copyOf(land.blocks), Set.of(), Detour.End.UNKNOWN,
                 new Cut(land.here, land.cx, land.cz, Optional.empty(), Optional.empty()), Map.of());
             data.dams.add(d);
         }
         d.blocks = List.copyOf(land.blocks);
+        known.retainAll(blocks);
+        d.placed.clear();
+        d.placed.addAll(known);
         d.seen = new HashSet<>();
         for (int i : way.seen()) d.seen.add(column(land.x(i), land.z(i)));
         watch(data);
@@ -454,7 +474,7 @@ final class Dams {
         d.claims = claims;
         flow(before, claims);
         resolve(data);
-        Watershed.LOG.info("Watershed: dam {} (planned in {} ms)", d.describe(), (System.nanoTime() - t0) / 1000000);
+        Watershed.LOG.info("Watershed: dam {}{} (planned in {} ms)", d.describe(), way.why().isEmpty() ? "" : ": " + way.why(), (System.nanoTime() - t0) / 1000000);
         if (first) {
             level.playSound(null, pos, SoundEvents.GENERIC_SPLASH, SoundSource.BLOCKS, 0.6f, 0.6f);
             level.sendParticles(ParticleTypes.SPLASH, pos.getX() + 0.5, pos.getY() + 0.3, pos.getZ() + 0.5, 30, 0.5, 0.2, 0.5, 0.1);
@@ -608,7 +628,10 @@ final class Dams {
         boolean keep = e != null ? !alike(cur, e.put.state) && !alike(cur, was.state) : !yields(cur, to.state);
         if (keep) {
             // (a fall waits under the block that replaced it)
-            if (e != null && to.equals(was) && !was.state.is(Registry.STREAM_FALL.get()) && data.ledger.remove(p) != null) data.setDirty();
+            if (e != null && to.equals(was) && !was.state.is(Registry.STREAM_FALL.get()) && data.ledger.remove(p) != null) {
+                data.setDirty();
+                Watershed.LOG.debug("Watershed: {} stays at {}, where the water was {}", cur, p, was.state);
+            }
             return;
         }
         level.setBlock(p, to.state, 2 | 16);   // (no neighbour updates, as the painter)
@@ -620,7 +643,7 @@ final class Dams {
             data.ledger.remove(p);
             // (water again under a block that was put there while it was dry)
             if (to.state.is(Registry.STREAM_BED.get()) && DamLand.blocks(level, p.above()) && data.dams.stream().noneMatch(d -> d.blocks.contains(p.above())))
-                placed.add(new Placed(p.above(), null, "nobody"));
+                placed.add(new Placed(p.above(), null, "nobody", false));
         } else data.ledger.put(p, new Entry(p, was, to));
         data.setDirty();
     }
@@ -663,7 +686,7 @@ final class Dams {
 
     /** As if the block at p had just been placed. Null, or why it is no dam. */
     static String place(ServerLevel level, BlockPos p, String by) {
-        return plan(level, Data.get(level), null, p, by, null);
+        return plan(level, Data.get(level), null, p, Set.of(p), by, null);
     }
 
     /** Is no water on its way, and nothing to plan? */
@@ -676,7 +699,8 @@ final class Dams {
         return Commands.literal("dams").executes(c -> {
             var all = Data.get(c.getSource().getServer().overworld());
             c.getSource().sendSuccess(() -> Component.literal(all.dams.isEmpty() && all.ledger.isEmpty() ? "No stream is dammed."
-                : String.join("\n", all.dams.stream().map(Dam::describe).toList()) + "\n" + all.ledger.size() + " blocks changed in all" + (settled() ? "." : "; water is moving.")), false);
+                : String.join("\n", all.dams.stream().map(Dam::describe).toList()) + "\n" + all.ledger.size() + " blocks changed in all, "
+                    + all.ledger.keySet().stream().filter(p -> !ready(c.getSource().getServer().overworld(), p)).count() + " of them where time stands still or nobody is" + (settled() ? "." : "; water is moving.")), false);
             return all.dams.size();
         }).then(Commands.literal("forget").then(Commands.argument("id", IntegerArgumentType.integer(1)).executes(c -> {
             Data data = Data.get(c.getSource().getServer().overworld());

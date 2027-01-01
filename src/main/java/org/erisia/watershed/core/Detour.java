@@ -55,9 +55,9 @@ public final class Detour {
     /**
      * path: the columns from the start to the end, both included, side by side; empty without a way out. pond: the columns
      * under still water and its level (without a way out: the highest it stands shut in). floor: of every column in either.
-     * seen: the columns the water reached while looking, where a change may change its way.
+     * seen: the columns the water reached while looking, where a change may change its way. why: what stopped it, without a way out.
      */
-    public record Way(End end, int[] path, Map<Integer, Integer> pond, Map<Integer, Integer> floor, Set<Integer> seen) {
+    public record Way(End end, int[] path, Map<Integer, Integer> pond, Map<Integer, Integer> floor, Set<Integer> seen, String why) {
         /** The water's level in column i of the path or the pond. */
         public int level(int i) {
             return pond.getOrDefault(i, floor.get(i));
@@ -106,12 +106,12 @@ public final class Detour {
                     hit = i;
                     break;
                 }
-                if (++looked > MAX_LOOKED || ++lookedAll > MAX_LOOKED_ALL) return none();
+                if (++looked > MAX_LOOKED || ++lookedAll > MAX_LOOKED_ALL) return none("flat land all round");
                 seen.add(i);
                 int x = i % size, z = i / size;
-                if (x == 0 || z == 0 || x == size - 1 || z == size - 1) return none();
+                if (x == 0 || z == 0 || x == size - 1 || z == size - 1) return none("too far");
                 for (int n : new int[]{i + 1, i - 1, i + size, i - size}) {
-                    if (!land.known(n)) return new Way(End.UNKNOWN, new int[0], Map.of(), Map.of(), seen);
+                    if (!land.known(n)) return new Way(End.UNKNOWN, new int[0], Map.of(), Map.of(), seen, "land that isn't there");
                     if (f < level && land.frail(n, level)) shut = true;
                     int fn = enter(n, level, Math.min(level, f + 1));
                     if (fn == SHUT) continue;
@@ -131,14 +131,14 @@ public final class Detour {
                 }
             }
             if (hit < 0) {
-                if (shut) return none();
+                if (shut) return none("a village, rails or a field");
                 if (at == start) closed = new HashMap<>(pond);
                 level++;
                 for (var e : floors.entrySet()) {
                     pond.put(e.getKey(), level);
                     floor.putIfAbsent(e.getKey(), e.getValue());
                 }
-                if (level - floor.get(at) > MAX_RISE || pond.size() > MAX_POND) return none();
+                if (level - floor.get(at) > MAX_RISE || pond.size() > MAX_POND) return none("too large a pond");
                 continue;
             }
             List<Integer> leg = new ArrayList<>();
@@ -149,11 +149,11 @@ public final class Detour {
                 if (before >= 0) path.subList(before + 1, path.size()).clear();   // (a pit filled up to where the water had come from)
                 else path.add(i);
             }
-            if (path.stream().filter(i -> !land.bed(i) && !pond.containsKey(i)).count() > MAX_WAY) return none();
+            if (path.stream().filter(i -> !land.bed(i) && !pond.containsKey(i)).count() > MAX_WAY) return none("too long a bed");
             End end = end(hit, floors.get(hit));
             if (end != null) {
                 floor.keySet().removeIf(i -> !pond.containsKey(i) && !path.contains(i));
-                return new Way(end, path.stream().mapToInt(Integer::intValue).toArray(), pond, floor, seen);
+                return new Way(end, path.stream().mapToInt(Integer::intValue).toArray(), pond, floor, seen, "");
             }
             at = hit;
             level = pond.getOrDefault(hit, floor.get(hit));
@@ -181,8 +181,8 @@ public final class Detour {
         return SHUT;
     }
 
-    private Way none() {
+    private Way none(String why) {
         floor.keySet().retainAll(closed.keySet());
-        return new Way(End.NONE, new int[0], closed, floor, seen);
+        return new Way(End.NONE, new int[0], closed, floor, seen, why);
     }
 }
