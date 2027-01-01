@@ -62,11 +62,11 @@ final class DamLand implements Detour.Land {
     final Network.Segment[] owner = new Network.Segment[SIZE * SIZE];
     private final int[] bedY = new int[SIZE * SIZE];
     private final byte[] known = new byte[SIZE * SIZE], shut = new byte[SIZE * SIZE];
-    /** What the cells from cellY up are, read on demand: OPEN, FULL, FRAIL or OTHER; 0 not read yet. */
+    /** What the cells from cellY up are, read on demand: OPEN, FULL, FRAIL, OTHER, or a culvert along x or z; 0 not read yet. */
     private final byte[] cells = new byte[SIZE * SIZE * CELLS_HIGH];
     private final int cellY;
     private static final int CELLS_HIGH = 64;
-    private static final byte OPEN = 1, FULL = 2, FRAIL = 3, OTHER = 4;
+    private static final byte OPEN = 1, FULL = 2, FRAIL = 3, OTHER = 4, PIPE_X = 5, PIPE_Z = 6;
     private final Map<Long, List<Network.Segment>> starts = new HashMap<>(), ends = new HashMap<>();
     private Set<Network.Segment> up = Set.of(), down = Set.of();
     /** The segment the dam stands on, its blocked columns and the blocks in them, and the dam's middle and the way downstream. */
@@ -298,14 +298,16 @@ final class DamLand implements Detour.Land {
         int at = y < cellY || y >= cellY + CELLS_HIGH ? -1 : (y - cellY) * SIZE * SIZE + i;
         if (at >= 0 && cells[at] != 0) return cells[at];
         BlockState s = state(i, y);
-        byte c = open(s) && !(planted(b -> state(i, b.getY()), pos(i, y), s, placed)) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
+        byte c = s.is(Dams.LETS_THROUGH) && s.hasProperty(BlockStateProperties.HORIZONTAL_AXIS) ? s.getValue(BlockStateProperties.HORIZONTAL_AXIS) == Direction.Axis.X ? PIPE_X : PIPE_Z
+            : open(s) && !(planted(b -> state(i, b.getY()), pos(i, y), s, placed)) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
         if (at >= 0) cells[at] = c;
         return c;
     }
 
     @Override
     public boolean open(int i, int y) {
-        return cell(i, y) == OPEN;
+        byte c = cell(i, y);
+        return c == OPEN || c >= PIPE_X;
     }
 
     /** Nothing there, a wild plant or thin snow, our own water, or a culvert. */
@@ -333,9 +335,7 @@ final class DamLand implements Detour.Land {
 
     @Override
     public boolean wall(int i, int y, boolean x) {
-        if (!open(i, y)) return false;
-        BlockState s = state(i, y);
-        return s.is(Dams.LETS_THROUGH) && s.hasProperty(BlockStateProperties.HORIZONTAL_AXIS) && (s.getValue(BlockStateProperties.HORIZONTAL_AXIS) == Direction.Axis.X) != x;
+        return cell(i, y) == (x ? PIPE_Z : PIPE_X);
     }
 
     @Override

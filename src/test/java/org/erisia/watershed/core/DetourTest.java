@@ -79,7 +79,7 @@ class DetourTest {
         w.pond().forEach((i, l) -> {
             for (int n : new int[]{i + 1, i - 1, i + N, i - N})
                 for (int y = w.floor().get(i) + 1; y <= l; y++)
-                    assertTrue(!p.open(i, y) || !p.open(n, y) || w.pond().getOrDefault(n, -1) >= y || w.floor().containsKey(n), "a pond's open side at " + n + " " + y);
+                    assertTrue(!p.open(i, y) || !p.open(n, y) || p.wall(n, y, Math.abs(n - i) == 1) || w.pond().getOrDefault(n, -1) >= y || w.floor().containsKey(n), "a pond's open side at " + n + " " + y);
         });
         return w;
     }
@@ -126,6 +126,29 @@ class DetourTest {
         assertTrue(java.util.Arrays.stream(w.path()).anyMatch(i -> i == at(D + 4, D + 2)), "past the pipe's end");
         for (int x = D; x <= D + 3; x++) p.pipes.put(65L << 32 | at(x, D + 2), false);
         assertEquals(End.NONE, find(p).end(), "not in through its side");
+    }
+
+    /** A pond at a pipe's side, on its rim: shut in under cover; in the open the water goes over the pipe, not into it. */
+    @Test
+    void aPipesSideAndRoof() {
+        for (boolean covered : new boolean[]{true, false}) {
+            Plain p = Plain.valley(80);
+            for (int z = D + 1; z < D + 6; z++) for (int x = 0; x < N; x++) p.set(x, z, x >= D - 1 && x <= D + 4 ? 66 : 80);
+            for (int x = D; x <= D + 4; x++) p.set(x, D, 80);
+            for (int x = D; x <= D + 4; x++) p.set(x, D + 1, 80);
+            p.set(D - 1, D + 1, 67);
+            p.pipes.put(67L << 32 | at(D - 1, D + 1), true);
+            p.cells.put(67L << 32 | at(D - 1, D + 1), true);
+            if (covered) for (long y = 68; y < 90; y++) p.cells.put(y << 32 | at(D - 1, D + 1), false);
+            p.set(D - 1, D + 2, 60);
+            p.lake.add(at(D - 1, D + 2));
+            var w = find(p);
+            if (covered) assertEquals(End.NONE, w.end(), "in through its side");
+            else {
+                assertEquals(End.OTHER, w.end(), w.why());
+                assertEquals(67, w.floor().get(at(D - 1, D + 1)), "over its roof");
+            }
+        }
     }
 
     /** The nearest lower ground is a hillside that leads away for good; its own bed is a few steps further. */

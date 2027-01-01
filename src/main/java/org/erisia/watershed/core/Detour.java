@@ -33,7 +33,7 @@ public final class Detour {
         /** Something water would wash away (rails, a torch, a field): a pond stops below it. */
         boolean frail(int i, int y);
 
-        /** Is the cell a pipe with a wall across the way (x: going along x)? */
+        /** Is the cell a pipe, closed to who goes along x (or else along z)? It is open to water otherwise, but for its roof. */
         default boolean wall(int i, int y, boolean x) {
             return false;
         }
@@ -138,7 +138,7 @@ public final class Detour {
                     return none("flat land all round");
                 }
                 seen.add(i);
-                int x = i % size, z = i / size;
+                int x = i % size, z = i / size, cap = cap(i, f, level);
                 if (x == 0 || z == 0 || x == size - 1 || z == size - 1) {
                     if (lower >= 0) break;
                     return none("too far");
@@ -146,8 +146,8 @@ public final class Detour {
                 for (int n : new int[]{i + 1, i - 1, i + size, i - size}) {
                     if (!land.known(n)) return new Way(End.UNKNOWN, new int[0], Map.of(), Map.of(), seen, "land that isn't there");
                     if (f < level && land.frail(n, level)) frail = n;
-                    int fn = enter(n, level, Math.min(level, f + 1));
-                    if (fn == SHUT || !through(i, f, n, fn, level)) continue;
+                    int fn = enter(i, f, cap, n, level);
+                    if (fn == SHUT) continue;
                     if (land.shut(n)) {   // (over its ground the water could only stand, and then run in)
                         if (fn < level) shut = n;
                         continue;
@@ -195,36 +195,49 @@ public final class Detour {
         }
     }
 
-    /** Can water get from column i, floor at f, into n, floor at fn, without going through a pipe's side? */
-    private boolean through(int i, int f, int n, int fn, int level) {
-        boolean x = Math.abs(n - i) == 1, pipe = false;
-        for (int y = Math.max(f, fn + 1), to = Math.max(level, f + 1); y <= to; y++) {
-            boolean out = land.wall(i, Math.max(y, f + 1), x), in = land.wall(n, y, x);
-            pipe |= out || in;
-            if (out == in && (y == f || land.open(i, y)) && land.open(n, y)) return true;   // (two pipes side by side are one)
-        }
-        return !pipe;
-    }
-
     private End end(int i, int f) {
         return land.goal(i, f) ? End.HOME : land.water(i, f) ? End.OTHER : null;
     }
 
+    /** The highest cell of column i that water on its floor f gets to, up to level: below a ceiling or a pipe's roof. */
+    private int cap(int i, int f, int level) {
+        int y = f;
+        while (y < level && land.open(i, y + 1) && !(y > f && pipe(i, y))) y++;
+        return y;
+    }
+
+    private boolean pipe(int i, int y) {
+        return land.wall(i, y, true) || land.wall(i, y, false);
+    }
+
+    /** Does no pipe's side stand between columns i and n at cell y, where i's floor is f? (Two pipes side by side are one.) */
+    private boolean free(int i, int f, int n, int y, boolean x) {
+        boolean in = land.wall(n, y, x);
+        return y > f ? land.wall(i, y, x) == in : !in && !land.wall(i, f + 1, x);
+    }
+
     /**
-     * The floor of column n where water standing from low up to level beside it comes in: through the highest open cell, or over
-     * the top of the block at its level. SHUT if it can't.
+     * The floor of column n where water in column i, from its floor f (the top of the block there) up to level, comes in:
+     * through the highest open cell, or over the top of the block or the pipe at its level. cap: the highest cell of i it
+     * gets to. SHUT if it can't.
      */
-    private int enter(int n, int level, int low) {
-        if (pond.containsKey(n)) return pond.get(n) <= level ? floor.get(n) : SHUT;
-        if (land.full(n, level) && land.open(n, level + 1)) return level;
-        for (int y = level; y >= low; y--) {
-            if (land.water(n, y)) return y;
+    private int enter(int i, int f, int cap, int n, int level) {
+        boolean x = Math.abs(n - i) == 1, brim = cap >= level, pond = this.pond.containsKey(n);
+        if (pond && this.pond.get(n) > level) return SHUT;
+        if (!pond && brim && land.full(n, level) && land.open(n, level + 1)) return land.wall(i, level + 1, x) == land.wall(n, level + 1, x) ? level : SHUT;
+        for (int y = Math.min(level, cap), low = Math.min(level, f + 1); y >= low; y--) {
+            if (!free(i, f, n, y, x)) continue;
+            if (pond) return floor.get(n);
+            if (land.water(n, y)) {
+                if (land.wall(n, y + 1, x)) continue;
+                return y;
+            }
             if (!land.open(n, y)) continue;
-            int f = y - 1;
-            while (!land.water(n, f) && land.open(n, f)) if (y - --f > MAX_FALL) return SHUT;
-            return f;
+            int to = y - 1;
+            while (!land.water(n, to) && land.open(n, to) && !pipe(n, to)) if (y - --to > MAX_FALL) return SHUT;
+            return to;
         }
-        return SHUT;
+        return !pond && brim && pipe(n, level) && land.open(n, level + 1) && !pipe(n, level + 1) && !land.wall(i, level + 1, x) ? level : SHUT;
     }
 
     private Way none(String why, int i) {
