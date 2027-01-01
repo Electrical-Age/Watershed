@@ -43,7 +43,7 @@ final class PipeWater extends DelegateBlockStateModel {
     @Override
     public void collectParts(BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random, List<BlockStateModelPart> parts) {
         super.collectParts(level, pos, state, random, parts);
-        if (level.getBlockState(pos.below()).is(Registry.STREAM_BED.get())) return;
+        if (under(level, pos)) return;
         float a = end(level, pos, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.NEGATIVE)), b = end(level, pos, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE));
         float y = a < 0 ? Math.min(b, FILM) : b < 0 ? Math.min(a, FILM) : Math.min(a, b);   // (of a very long pipe the near end tells, and no more than a film)
         if (y <= 0) return;
@@ -52,7 +52,7 @@ final class PipeWater extends DelegateBlockStateModel {
         MutableQuad q = new MutableQuad();
         int colour = ARGB.multiply(0xFFD4D4D4, 0xFF000000 | BiomeColors.getAverageWaterColor(level, pos));
         for (Direction d : x ? new Direction[]{Direction.UP, Direction.WEST, Direction.EAST} : new Direction[]{Direction.UP, Direction.NORTH, Direction.SOUTH}) {
-            if (d != Direction.UP && level.getBlockState(pos.relative(d)).is(state.getBlock())) continue;
+            if (d != Direction.UP && level.getBlockState(pos.relative(d)).is(state.getBlock()) && !under(level, pos.relative(d))) continue;
             q.reset().setSprite(water, Transparency.TRANSLUCENT).setColor(colour);
             q.setCubeFace(d, x ? 0 : WALL, 0, x ? WALL : 0, x ? 1 : 1 - WALL, y, x ? 1 - WALL : 1);
             q.bakeUvsFromPosition();
@@ -63,6 +63,12 @@ final class PipeWater extends DelegateBlockStateModel {
         parts.add(new SimpleModelWrapper(qb.build(), false, water));
     }
 
+    /** Does the water run in the block under this part of the pipe: in a bed, or down a slope? */
+    private static boolean under(BlockAndTintGetter level, BlockPos pos) {
+        BlockState s = level.getBlockState(pos.below());
+        return s.is(Registry.STREAM_BED.get()) || s.is(Registry.STREAM_FALL.get());
+    }
+
     /** How high the water past the pipe's end in direction d stands in it; 0 for none, -1 if the end is too far to see. */
     private float end(BlockAndTintGetter level, BlockPos pos, Direction d) {
         BlockState pipe = level.getBlockState(pos);
@@ -70,7 +76,10 @@ final class PipeWater extends DelegateBlockStateModel {
         for (int i = 0; i <= LONGEST; i++) {
             p = p.relative(d);
             BlockState s = level.getBlockState(p);
-            if (s.is(pipe.getBlock())) continue;
+            if (s.is(pipe.getBlock())) {
+                if (under(level, p)) return FILM;
+                continue;
+            }
             if (s.is(Registry.STREAM_POOL.get())) return s.getValue(StreamPoolBlock.PART) == StreamPoolBlock.Part.FILM ? FILM : ROOF;
             if (s.is(Registry.STREAM_FALL.get())) return ROOF;
             if (!DamLand.open(s) && !s.getCollisionShape(level, p).isEmpty()) return 0;   // (closed, as for the server)

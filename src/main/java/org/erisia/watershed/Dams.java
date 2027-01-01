@@ -506,6 +506,7 @@ final class Dams {
         for (BlockPos p : d.blocks)
             if (!ready(level, p)) {
                 d.open = true;
+                d.waits = "its land to be there, and time to run on it";
                 return;
             }
         for (BlockPos p : d.blocks) if (DamLand.blocks(level, p) && plan(level, data, d, p, d.by, null) == null) return;

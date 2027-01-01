@@ -104,10 +104,17 @@ final class DamWater {
         for (var p : way.pond()) still.add(p.column());
         Map<Integer, Integer> laid = new HashMap<>();
         int reach = (int) Math.ceil(width / 2);
+        boolean slid = false;   // (the water came down a slope, a block lower than the search's)
         for (int k = 0; k < path.size(); k++, step++) {
-            int i = path.get(k).column(), lv = path.get(k).level(), before = k == 0 ? lv : path.get(k - 1).level();
+            int i = path.get(k).column(), lv = path.get(k).level(), before = k == 0 ? lv : path.get(k - 1).level() - (slid ? 1 : 0);
+            slid = false;
             if (path.get(k).still()) continue;
             Direction in = k == 0 ? null : side(i, path.get(k - 1).column());
+            if (k < path.size() - 1 && slope(i, lv, in, path.get(k + 1))) {
+                slide(i, lv, in, line);
+                slid = true;
+                continue;
+            }
             column(i, lv, before, in, line, width, laid);
             if (land.state(i, lv + 1).is(Registry.LETS_THROUGH)) continue;   // (in a pipe)
             // and as wide as the stream, where the ground beside it is as high
@@ -127,6 +134,24 @@ final class DamWater {
         }
     }
 
+    /** Does a pipe end over a slope in column i, whose water (at y) then falls on past the pipe? */
+    private boolean slope(int i, int y, Direction in, Detour.Step next) {
+        return in != null && next.level() < y && land.state(i, y + 1).is(Registry.LETS_THROUGH) && !land.state(next.column(), y + 1).is(Registry.LETS_THROUGH)
+            && land.open(i, y) && !land.state(i, y).is(Registry.LETS_THROUGH) && land.full(i, y - 1) && land.state(next(i, in), y).is(Registry.SLOPING);
+    }
+
+    /** The water down the slope under a pipe's end. */
+    private void slide(int i, int y, Direction in, List<Network.Segment> line) {
+        set(land.pos(i, y), Registry.STREAM_FALL.get().defaultBlockState().setValue(StreamFallBlock.FACING, in).setValue(StreamFallBlock.TOP, true),
+            new Dams.Bed(Optional.empty(), pieces(i, line), 1));
+    }
+
+    private List<Float> pieces(int i, List<Network.Segment> line) {
+        List<Float> pieces = new ArrayList<>();
+        for (var s : line) if (s.x1() != s.x2() || s.z1() != s.z2()) Watershed.clip(s, land.x(i), land.z(i), pieces);
+        return pieces;
+    }
+
     private static Network.Segment segment(float[] a, float[] b, float width) {
         return new Network.Segment(a[0], a[1], b[0], b[1], width, 0, 0, 0);
     }
@@ -143,8 +168,7 @@ final class DamWater {
         BlockPos b = land.pos(i, y);
         BlockState ground = land.state(i, y);
         laid.put(i, y);
-        List<Float> pieces = new ArrayList<>();
-        for (var s : line) if (s.x1() != s.x2() || s.z1() != s.z2()) Watershed.clip(s, land.x(i), land.z(i), pieces);
+        List<Float> pieces = pieces(i, line);
         boolean falls = over > y, film = false;
         if (ground.is(Registry.STREAM_BED.get())) {
             Dams.Bed old = bedWas.apply(b).orElse(new Dams.Bed(Optional.empty(), List.of(), 1));

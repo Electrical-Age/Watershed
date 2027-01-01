@@ -9,14 +9,10 @@ import net.minecraft.client.resources.model.geometry.QuadCollection;
 import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
-import net.minecraft.tags.TagKey;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.client.model.quad.MutableQuad;
-import org.erisia.watershed.Watershed;
+import org.erisia.watershed.Registry;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,7 +22,6 @@ import java.util.List;
  * hiding under it (jrddunbr 2027-01-01: down the side of the ballast at 45 degrees).
  */
 final class Slopes {
-    static final TagKey<Block> SLOPING = TagKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath(Watershed.MODID, "slopes_into_the_next_block"));
     /** How far such a block draws, and the water's height over the slope. */
     private static final int REACH = 2;
     static final float OVER = 1 / 16f;
@@ -45,7 +40,7 @@ final class Slopes {
             for (int dz = -REACH; dz <= REACH; dz++) {
                 BlockPos b = pos.offset(dx, 0, dz);
                 BlockState s = level.getBlockState(b);
-                if (dx == 0 && dz == 0 || !s.is(SLOPING)) continue;
+                if (dx == 0 && dz == 0 || !s.is(Registry.SLOPING)) continue;
                 parts.clear();
                 Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(s).collectParts(level, b, s, random, parts);
                 for (var p : parts) {
