@@ -6,7 +6,15 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.AttachedStemBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.NetherWartBlock;
+import net.minecraft.world.level.block.PitcherCropBlock;
+import net.minecraft.world.level.block.StemBlock;
+import net.minecraft.world.level.block.SugarCaneBlock;
+import net.minecraft.world.level.block.VegetationBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.GenerationStep;
@@ -284,7 +292,7 @@ final class DamLand implements Detour.Land {
         int at = y < cellY || y >= cellY + CELLS_HIGH ? -1 : (y - cellY) * SIZE * SIZE + i;
         if (at >= 0 && cells[at] != 0) return cells[at];
         BlockState s = state(i, y);
-        byte c = open(s) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
+        byte c = open(s) && !(wild(s) && placed.contains(pos(i, y))) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
         if (at >= 0) cells[at] = c;
         return c;
     }
@@ -297,7 +305,14 @@ final class DamLand implements Detour.Land {
     /** Nothing there, a wild plant or thin snow, our own water, or a culvert. */
     static boolean open(BlockState s) {
         return s.isAir() || s.is(Dams.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_POOL.get())
-            || Watershed.clearable(s) && s.getFluidState().isEmpty() && !s.hasBlockEntity() && !s.is(BlockTags.CROPS);
+            || (Watershed.clearable(s) || wild(s)) && s.getFluidState().isEmpty() && !s.hasBlockEntity() && !s.is(BlockTags.CROPS);
+    }
+
+    /** A plant that grows by itself: gives way to the water (and comes back after it), unless somebody was seen planting it. */
+    static boolean wild(BlockState s) {
+        Block b = s.getBlock();
+        return (b instanceof VegetationBlock || b instanceof SugarCaneBlock) && s.getFluidState().isEmpty() && !s.is(BlockTags.CROPS)
+            && !(b instanceof CropBlock || b instanceof StemBlock || b instanceof AttachedStemBlock || b instanceof NetherWartBlock || b instanceof PitcherCropBlock);
     }
 
     @Override
@@ -327,6 +342,11 @@ final class DamLand implements Detour.Land {
         return Watershed.naturalBlock(s) || earth(s);
     }
 
+    /** What could be the land's own, so that it has to be remembered when somebody puts it there. */
+    static boolean told(BlockState s) {
+        return natural(s) || wild(s);
+    }
+
     /** Soil that turns into another by itself. */
     static boolean earth(BlockState s) {
         return s.is(BlockTags.DIRT) || s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.MUD) || s.is(Blocks.PODZOL) || s.is(Blocks.MYCELIUM);
@@ -349,6 +369,11 @@ final class DamLand implements Detour.Land {
             }
         structures.put(c, out);
         return out;
+    }
+
+    @Override
+    public String name(int i) {
+        return x(i) + ", " + z(i);
     }
 
     /** A generated structure's ground, but for a stream that runs through it. */

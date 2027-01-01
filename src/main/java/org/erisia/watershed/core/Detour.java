@@ -36,6 +36,11 @@ public final class Detour {
         /** Are the blocks y0 to y1, both included, solid (what a fall runs down)? */
         boolean solid(int i, int y0, int y1);
 
+        /** Where column i is, for the log. */
+        default String name(int i) {
+            return Integer.toString(i);
+        }
+
         /** Land the water has to keep out of (a village). */
         boolean shut(int i);
 
@@ -97,7 +102,7 @@ public final class Detour {
             floors.put(at, floor.get(at));
             q.add(new double[]{0, at});
             int hit = -1, looked = 0;
-            boolean shut = false;
+            int shut = -1, frail = -1;
             while (!q.isEmpty()) {
                 double[] top = q.poll();
                 int i = (int) top[1], f = floors.get(i);
@@ -112,11 +117,11 @@ public final class Detour {
                 if (x == 0 || z == 0 || x == size - 1 || z == size - 1) return none("too far");
                 for (int n : new int[]{i + 1, i - 1, i + size, i - size}) {
                     if (!land.known(n)) return new Way(End.UNKNOWN, new int[0], Map.of(), Map.of(), seen, "land that isn't there");
-                    if (f < level && land.frail(n, level)) shut = true;
+                    if (f < level && land.frail(n, level)) frail = n;
                     int fn = enter(n, level, Math.min(level, f + 1));
                     if (fn == SHUT) continue;
                     if (land.shut(n)) {   // (over its ground the water could only stand, and then run in)
-                        shut |= fn < level;
+                        if (fn < level) shut = n;
                         continue;
                     }
                     // (a fall with ground behind it looks better than one past a hollow)
@@ -131,7 +136,8 @@ public final class Detour {
                 }
             }
             if (hit < 0) {
-                if (shut) return none("a village, rails or a field");
+                if (shut >= 0) return none("a structure at ", shut);
+                if (frail >= 0) return none("something water would wash away at ", frail);
                 if (at == start) closed = new HashMap<>(pond);
                 level++;
                 for (var e : floors.entrySet()) {
@@ -179,6 +185,10 @@ public final class Detour {
             return f;
         }
         return SHUT;
+    }
+
+    private Way none(String why, int i) {
+        return none(why + land.name(i));
     }
 
     private Way none(String why) {

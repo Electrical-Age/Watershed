@@ -251,7 +251,7 @@ final class Dams {
         /** Oldest first: where two claim a block, the older dam's claim counts. */
         final List<Dam> dams = new ArrayList<>();
         final Map<BlockPos, Entry> ledger = new HashMap<>();
-        /** Natural blocks somebody placed near streams, the newest last: no land of the water's. (A wall is often there before its dam is one.) */
+        /** Natural blocks and plants somebody placed near streams, the newest last: no land of the water's. (A wall is often there before its dam is one.) */
         final Set<BlockPos> placed = new LinkedHashSet<>();
         /** Blocks that were a dam's when the server crashed, until their land is there; and a dam's that was forgotten by command. */
         final Set<BlockPos> lost = new LinkedHashSet<>(), forgotten = new HashSet<>();
@@ -319,7 +319,7 @@ final class Dams {
         if (!touched(in, p) || !Config.DAMS.get()) return;
         Data data = Data.get((ServerLevel) in);
         data.forgotten.remove(p);
-        if (DamLand.natural(in.getBlockState(p)) && !Watershed.network.segmentsIn(p.getX() >> 4, p.getZ() >> 4).isEmpty()) somebodys(data, p.immutable());
+        if (DamLand.told(in.getBlockState(p)) && !Watershed.network.segmentsIn(p.getX() >> 4, p.getZ() >> 4).isEmpty()) somebodys(data, p.immutable());
         Shaper.Bed b = Shaper.bedAt(Watershed.network, p.getX(), p.getZ());
         if (b == null || placed.size() >= 256 || p.getY() < b.y() - 1 || p.getY() > b.y() + 48) return;
         if (replaced.is(Registry.STREAM_FALL.get())) keepFall((ServerLevel) in, p.immutable(), replaced, b.y());
@@ -376,7 +376,7 @@ final class Dams {
             if (!data.dams.isEmpty()) forget(data, List.copyOf(data.dams));
         }
         for (BlockPos b : broken)
-            if (data.placed.contains(b) && !DamLand.natural(level.getBlockState(b))) {
+            if (data.placed.contains(b) && !DamLand.told(level.getBlockState(b))) {
                 data.placed.remove(b);
                 data.setDirty();
             }
@@ -784,7 +784,7 @@ final class Dams {
             else if (e.unsure) write(data, new Entry(p, was, to, false));
             return;
         }
-        boolean keep = e != null ? !ours(cur, e) && !alike(cur, was.state) : !yields(cur, to.state);
+        boolean keep = DamLand.wild(cur) && data.placed.contains(p) || (e != null ? !ours(cur, e) && !alike(cur, was.state) : !yields(cur, to.state));
         if (keep) {
             // (a fall waits under the block that replaced it)
             if (to.equals(was) && !was.state.is(Registry.STREAM_FALL.get())) strike(data, p);

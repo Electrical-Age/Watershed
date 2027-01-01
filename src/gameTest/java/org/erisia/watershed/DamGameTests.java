@@ -54,6 +54,7 @@ final class DamGameTests {
         TESTS.put("a_crash", DamGameTests::aCrash);
         TESTS.put("no_way_then_a_culvert", DamGameTests::noWayThenACulvert);
         TESTS.put("blocks_in_the_water_stay", DamGameTests::blocksInTheWaterStay);
+        TESTS.put("plants", DamGameTests::plants);
         TESTS.put("any_order_and_restarts", DamGameTests::anyOrderAndRestarts);
         TESTS.put("wide", DamGameTests::wide);
         TESTS.put("unpainted_land_waits", DamGameTests::unpaintedLandWaits);
@@ -461,6 +462,42 @@ final class DamGameTests {
         p.gone(wall);
         p.run();
         p.asBefore("the dam gone");
+    }
+
+    /** Wild plants give way and come back; planted ones and crops keep the water out. */
+    private static void plants(Plot p) {
+        Block[] kinds = {Blocks.BROWN_MUSHROOM, Blocks.SWEET_BERRY_BUSH, Blocks.OAK_SAPLING, Blocks.POPPY};
+        for (Block planted : new Block[]{null, Blocks.SWEET_BERRY_BUSH, Blocks.WHEAT}) {
+            Map<BlockPos, org.erisia.watershed.Dams.Cell> bare = new HashMap<>();
+            Map<BlockPos, BlockState> green = new HashMap<>();
+            for (int x = DAM - 14; x < DAM; x++)
+                for (int z = MID - 12; z <= MID + 12; z++) {
+                    BlockPos b = p.at(x, p.ground(x, z) + 1, z);
+                    if (!p.level.getBlockState(b).isAir() || p.level.getBlockState(b.below()).is(Registry.STREAM_BED.get())) continue;
+                    bare.put(b, p.before.get(b));
+                    if (planted == null) p.level.setBlock(b, kinds[(x + z) % kinds.length].defaultBlockState(), 2 | 16);
+                    else if (planted == Blocks.WHEAT) p.level.setBlock(b, planted.defaultBlockState(), 2 | 16);
+                    else p.place(b, planted);
+                    p.before.put(b, Dams.Cell.at(p.level, b));
+                    green.put(b, p.level.getBlockState(b));
+                }
+            var wall = p.wall(DAM, 4, 2, Blocks.STONE_BRICKS);
+            p.dam(DAM);
+            p.run();
+            String what = planted + ": " + p.only().describe();
+            long gone = green.entrySet().stream().filter(e -> p.level.getBlockState(e.getKey()) != e.getValue()).count();
+            if (planted == null) p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME && gone > 0, what + ", plants under water " + gone);
+            else p.check(gone == 0, what + ", plants gone " + gone);
+            p.gone(wall);
+            p.run();
+            p.asBefore("the dam gone, " + what);
+            bare.forEach((b, c) -> {
+                p.level.setBlock(b, Blocks.AIR.defaultBlockState(), 2 | 16);
+                p.before.put(b, c);
+                Dams.touched(p.level, b);
+            });
+            p.run();
+        }
     }
 
     private static void blocksInTheWaterStay(Plot p) {
