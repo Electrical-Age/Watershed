@@ -344,6 +344,17 @@ public final class DamLand implements Detour.Land {
         return true;
     }
 
+    @Override
+    public boolean hidden(int i, int y) {
+        if (state(i, y + 1).is(Registry.LETS_THROUGH)) return false;
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++) {
+                int a = i % SIZE + dx, b = i / SIZE + dz, n = b * SIZE + a;
+                if (a >= 0 && b >= 0 && a < SIZE && b < SIZE && full(n, y + 1) && state(n, y + 1).is(Registry.SLOPING)) return true;
+            }
+        return false;
+    }
+
     /** Ground a bed can be cut into: natural, and nobody's. (Dirt built before we looked can't be told from the land.) */
     boolean soil(int i, int y) {
         BlockState s = state(i, y);

@@ -28,7 +28,7 @@ import java.util.List;
  */
 final class PipeWater extends DelegateBlockStateModel {
     /** The pipe's walls and roof (trainmod's culvert), and the water on its floor as thin as a film's (stream_pool_film). */
-    private static final float WALL = 3 / 16f, ROOF = 12.9f / 16, FILM = 1.5f / 16;
+    private static final float WALL = 3 / 16f, ROOF = 12.9f / 16, FILM = 1.5f / 16, OUT = 0.05f / 16;
     private static final int LONGEST = 14;   // (what a section's mesh may read round it is 16)
 
     private final Direction.Axis axis;
@@ -56,6 +56,12 @@ final class PipeWater extends DelegateBlockStateModel {
             q.reset().setSprite(water, Transparency.TRANSLUCENT).setColor(colour);
             q.setCubeFace(d, x ? 0 : WALL, 0, x ? WALL : 0, x ? 1 : 1 - WALL, y, x ? 1 - WALL : 1);
             q.bakeUvsFromPosition();
+            // (an end reaches down to the water before it, which stands a little lower than the pipe's floor)
+            if (d != Direction.UP) for (int i = 0; i < 4; i++) {
+                if (q.y(i) < y / 2) q.setY(i, -Slopes.OVER);
+                if (x) q.setX(i, d == Direction.WEST ? -OUT : 1 + OUT);
+                else q.setZ(i, d == Direction.NORTH ? -OUT : 1 + OUT);
+            }
             q.setAmbientOcclusion(false);
             q.setShadeOverride(Direction.UP);
             qb.addUnculledFace(q.toBakedQuad());

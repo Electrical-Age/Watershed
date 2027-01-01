@@ -158,7 +158,7 @@ final class DamWater {
 
     /** May the bed beside the path take in column n: flat soil at its level, with no lower side to run out at? */
     private boolean beside(int n, int y) {
-        if (!land.known(n) || land.shut(n) || land.bedLevel(n) != DamLand.NO_BED || land.water(n, y) || !land.soil(n, y) || !land.open(n, y + 1) || land.state(n, y + 1).is(Registry.LETS_THROUGH)) return false;
+        if (!land.known(n) || land.shut(n) || land.bedLevel(n) != DamLand.NO_BED || land.water(n, y) || !land.soil(n, y) || !land.open(n, y + 1) || land.state(n, y + 1).is(Registry.LETS_THROUGH) || land.hidden(n, y)) return false;
         for (Direction d : Direction.Plane.HORIZONTAL) if (!land.known(next(n, d)) || !land.full(next(n, d), y)) return false;
         return true;
     }

@@ -105,6 +105,23 @@ class DetourTest {
         assertEquals(5, w.path().size());
     }
 
+    /** Along an embankment whose slope is drawn over the columns beside it: a column further out, where that is there. */
+    @Test
+    void clearOfASlopesFoot() {
+        for (boolean room : new boolean[]{true, false}) {
+            Plain p = new Plain() {
+                public boolean hidden(int i, int y) { return Math.abs(i % N - D) == 1 && Math.abs(i / N - D) <= 9 && i / N != D; }
+            };
+            for (int z = D - 8; z <= D + 8; z++) p.set(D, z, 70);
+            for (int x = 0; x < D - 6; x++) p.set(x, D, 80);
+            if (!room) for (int z = D - 12; z <= D + 12; z++) if (z != D) for (int x : new int[]{D - 2, D + 2}) p.set(x, z, 70);
+            var w = find(p);
+            assertEquals(End.HOME, w.end(), w.why());
+            long under = w.path().stream().filter(o -> p.hidden(o.column(), 64)).count();
+            assertTrue(room ? under <= 1 : under >= 9, room + " " + under);   // (the end is where it is)
+        }
+    }
+
     @Test
     void overTheTopOfADamInAValley() {
         var w = find(Plain.valley(67));

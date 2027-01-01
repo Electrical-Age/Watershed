@@ -48,6 +48,11 @@ public final class Detour {
             return Integer.toString(i);
         }
 
+        /** Would something drawn over it hide water on the floor y (the foot of a railway's ballast)? */
+        default boolean hidden(int i, int y) {
+            return false;
+        }
+
         /** Land the water has to keep out of (a village). */
         boolean shut(int i);
 
@@ -88,6 +93,8 @@ public final class Detour {
 
     /** How many columns further the water goes to not fall past a hollow. */
     private static final double HOLLOW = 6;
+    /** And to not run where it is hidden, for each column of that. */
+    private static final double HIDDEN = 3;
 
     private final Land land;
     private final int size;
@@ -181,9 +188,8 @@ public final class Detour {
                             if (fn < level) shut = n;
                             continue;
                         }
-                        // (a fall with ground behind it looks better than one past a hollow; out of a pipe it is fine)
-                        int next = node(n, fn), to = Math.min(level, f), ln = level(next);
-                        double d = top[0] + (land.bed(n) ? 0.5 : 1) + (ln < to && !pipe(i, f + 1) && !land.solid(i, ln + 1, to) ? HOLLOW : 0);
+                        int next = node(n, fn);
+                        double d = top[0] + cost(i, f, next, level);
                         if (d < dist.getOrDefault(next, Double.MAX_VALUE)) {
                             dist.put(next, d);
                             prev.put(next, from);
@@ -219,8 +225,8 @@ public final class Detour {
                 if (level - floor(at) > MAX_RISE || pond.size() > MAX_POND) return none("too large a pond");
                 continue;
             }
-            List<Integer> leg = new ArrayList<>();
-            for (int n = hit; n != at; n = prev.get(n)) leg.add(n);
+            List<Integer> leg = leg(prev, at, hit);
+            if (leg.stream().anyMatch(this::hidden)) leg = clear(at, hit, level, dist.keySet(), leg);
             for (int k = leg.size() - 1; k >= 0; k--) {
                 int before = path.indexOf(leg.get(k));
                 if (before >= 0) path.subList(before + 1, path.size()).clear();   // (a pit filled up to where the water had come from)
@@ -233,6 +239,48 @@ public final class Detour {
             at = hit;
             level = level(hit);
         }
+    }
+
+    /** What a step from floor f of column i costs. (A fall with ground behind it looks better than one past a hollow; out of a pipe it is fine.) */
+    private double cost(int i, int f, int next, int level) {
+        int to = Math.min(level, f), ln = level(next);
+        return (land.bed(column(next)) ? 0.5 : 1) + (ln < to && !pipe(i, f + 1) && !land.solid(i, ln + 1, to) ? HOLLOW : 0);
+    }
+
+    private static List<Integer> leg(Map<Integer, Integer> prev, int at, int hit) {
+        List<Integer> leg = new ArrayList<>();
+        for (int n = hit; n != at; n = prev.get(n)) leg.add(n);
+        return leg;
+    }
+
+    private boolean hidden(int node) {
+        return !pond.containsKey(node) && land.hidden(column(node), floor(node));
+    }
+
+    /** Another way through the nodes looked at, to the same end, that keeps in sight where there is room; or the one there is. */
+    private List<Integer> clear(int at, int hit, int level, Set<Integer> looked, List<Integer> leg) {
+        Map<Integer, Double> dist = new HashMap<>(Map.of(at, 0.0));
+        Map<Integer, Integer> prev = new HashMap<>();
+        PriorityQueue<double[]> q = new PriorityQueue<>((a, b) -> a[0] != b[0] ? Double.compare(a[0], b[0]) : Double.compare(a[1], b[1]));
+        q.add(new double[]{0, at});
+        while (!q.isEmpty()) {
+            double[] top = q.poll();
+            int from = (int) top[1], i = column(from), f = floor(from), x = i % size, z = i / size;
+            if (from == hit) return leg(prev, at, hit);
+            if (top[0] > dist.get(from) || from != at && (level(from) < level || end(i, f) != null) || x == 0 || z == 0 || x == size - 1 || z == size - 1) continue;
+            for (int n : new int[]{i + 1, i - 1, i + size, i - size})
+                for (int fn : enter(i, f, cap(i, f, level), n, level)) {
+                    int next = node(n, fn);
+                    if (!looked.contains(next)) continue;
+                    double d = top[0] + cost(i, f, next, level) + (hidden(next) ? HIDDEN : 0);
+                    if (d < dist.getOrDefault(next, Double.MAX_VALUE)) {
+                        dist.put(next, d);
+                        prev.put(next, from);
+                        q.add(new double[]{d, next});
+                    }
+                }
+        }
+        return leg;
     }
 
     private List<Pool> pools(Map<Integer, Integer> pond) {

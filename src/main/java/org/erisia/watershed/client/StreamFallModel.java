@@ -84,7 +84,10 @@ public final class StreamFallModel implements DynamicBlockStateModel {
             if (edge[i] && slope != null && Slopes.at(slope, d == Direction.EAST ? 16 : px, d == Direction.SOUTH ? 16 : pz) >= 0.9f) {
                 edge[i] = false;
                 if (past) front(q, qb, d.getOpposite(), i / 16f);
-                else for (int k = 0; k < 16; k++) Slopes.water(q, qb, water, slope, d.getAxis() == Direction.Axis.X ? k : i, d.getAxis() == Direction.Axis.X ? i : k);
+                else {
+                    if (StreamBedModel.stream(level.getBlockState(front.below()))) foot(q, qb, d.getOpposite(), i / 16f);
+                    for (int k = 0; k < 16; k++) Slopes.water(q, qb, water, slope, d.getAxis() == Direction.Axis.X ? k : i, d.getAxis() == Direction.Axis.X ? i : k);
+                }
             }
             any |= edge[i];
         }
@@ -107,12 +110,21 @@ public final class StreamFallModel implements DynamicBlockStateModel {
 
     /** A pixel's width of water falling just inside side d, a pixel from a along it. */
     private void front(MutableQuad q, QuadCollection.Builder qb, Direction d, float a) {
+        front(q, qb, d, a, 0, 1 + Slopes.OVER);
+    }
+
+    /** Where the water over a slope meets the stream at its foot, which stands a little lower. */
+    private void foot(MutableQuad q, QuadCollection.Builder qb, Direction d, float a) {
+        front(q, qb, d, a, -Slopes.OVER, Slopes.OVER);
+    }
+
+    private void front(MutableQuad q, QuadCollection.Builder qb, Direction d, float a, float y0, float y1) {
         boolean x = d.getAxis() == Direction.Axis.X;
         float n = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 - 0.05f / 16 : 0.05f / 16, b = a + 1 / 16f;
         q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.TRANSLUCENT).setTintIndex(1).setColor(0xFFD4D4D4);
         q.setCubeFace(d, x ? n : a, 0, x ? a : n, x ? n : b, 1, x ? b : n);
         q.bakeUvsFromPosition();
-        for (int i = 0; i < 4; i++) if (q.y(i) > 0.5f) q.setY(i, 1 + Slopes.OVER);
+        for (int i = 0; i < 4; i++) q.setY(i, q.y(i) > 0.5f ? y1 : y0);
         q.setAmbientOcclusion(false);
         q.setShadeOverride(Direction.UP);
         qb.addUnculledFace(q.toBakedQuad());
