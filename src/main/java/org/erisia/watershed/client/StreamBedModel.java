@@ -223,7 +223,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         int bx = pos.getX(), bz = pos.getZ();
         float[] in = bed(pieces, bx, bz, true, null);
         float[] wet = bed(pieces, bx, bz, true, waterScale(pieces, data.get(StreamBedEntity.WET)));
-        for (Direction d : Direction.Plane.HORIZONTAL) if (ends(level, pos, d)) bank(in, wet, d, bx, bz);
+        for (Direction d : Direction.Plane.HORIZONTAL) if (leaves(pieces, d) && ends(level, pos, d)) bank(in, wet, d, bx, bz);
         int dmax = maxDepth(pieces);
         // each pixel's height in pixels: 16 outside the bed, else 16 - its depth (1 at the bank .. dmax in the middle)
         int[] ht = new int[18 * 18];
@@ -231,7 +231,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         QuadCollection.Builder qb = new QuadCollection.Builder();
         MutableQuad q = new MutableQuad();
         BakedQuad top = face[Direction.UP.get3DDataValue()], side = face[Direction.NORTH.get3DDataValue()];
-        boolean[] hole = holes(level, pos, ht);
+        boolean[] hole = holes(level, pos, ht, pieces);
         if (face[Direction.DOWN.get3DDataValue()] != null) box(q, qb, face[Direction.DOWN.get3DDataValue()], Direction.DOWN, 0, 0, 0, 1, 0, 1, true);
         for (int px = 0; px < 16; px++)
             for (int pz = 0; pz < 16; pz++) {
@@ -288,7 +288,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
      * structure)? Then the stream visibly dips underground (Baughn 2026-10-24: turn the glitch into a feature). Not
      * where the next column is a stream block, or has one just above (the bed steps up there).
      */
-    static boolean[] holes(BlockAndTintGetter level, BlockPos pos, int[] ht) {
+    static boolean[] holes(BlockAndTintGetter level, BlockPos pos, int[] ht, float[] pieces) {
         boolean[] out = new boolean[6];
         for (Direction d : Direction.Plane.HORIZONTAL) {
             boolean reaches = false;
@@ -297,9 +297,10 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                 reaches = ht[(px + 1) * 18 + pz + 1] < 16;
             }
             if (!reaches) continue;
+            boolean leaves = leaves(pieces, d);
             BlockPos n = pos.relative(d);
             BlockState ns = level.getBlockState(n), up = level.getBlockState(n.above());
-            if (stream(ns) || stream(up) || ends(level, pos, d)) continue;
+            if (stream(ns) || stream(up) || leaves && ends(level, pos, d)) continue;
             out[d.get3DDataValue()] = ns.canOcclude();
         }
         return out;
@@ -310,11 +311,25 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             || s.is(org.erisia.watershed.Registry.STREAM_POOL.get());
     }
 
-    /** Does the stream end at side d, at open ground (a bed beyond it that a dam keeps dry)? Under something that stands there it dips underground. */
+    /** Does a piece's middle line (cut with a margin round the block) cross side d, and not just by a corner? */
+    static boolean leaves(float[] p, Direction d) {
+        if (p == null) return false;
+        boolean x = d.getAxis() == Direction.Axis.X;
+        int at = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0;
+        for (int i = 0; i + 4 < p.length; i += 5) {
+            float o1 = p[i + (x ? 0 : 1)] - at, o2 = p[i + (x ? 2 : 3)] - at, a1 = p[i + (x ? 1 : 0)], a2 = p[i + (x ? 3 : 2)];
+            if (o1 * o2 > 0 || o1 == o2) continue;
+            float along = a1 + (a2 - a1) * o1 / (o1 - o2);
+            if (along > 0.06f && along < 0.94f) return true;
+        }
+        return false;
+    }
+
+    /** Is there open ground at side d, no more stream (a bed beyond it that a dam keeps dry)? Under something that stands there it dips underground. */
     static boolean ends(BlockAndTintGetter level, BlockPos pos, Direction d) {
         BlockPos n = pos.relative(d);
         BlockState ns = level.getBlockState(n), up = level.getBlockState(n.above());
-        return !stream(ns) && !stream(up) && ns.canOcclude() && !up.canOcclude() && up.getFluidState().isEmpty();
+        return !stream(ns) && !stream(up) && ns.canOcclude() && !up.isSolidRender() && up.getFluidState().isEmpty();
     }
 
     /** A ragged bank a few pixels wide along side d. */

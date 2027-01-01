@@ -517,9 +517,14 @@ final class DamGameTests {
         Dams.note(p.level, fence, was, null);
         p.check(p.level.getBlockState(fence).is(Blocks.OAK_FENCE) && p.level.getFluidState(fence).isEmpty(), "a fence in a pond is no spring");
         p.set(fence, Blocks.AIR);
+        BlockPos kelp = p.at(DAM - 3, p.bed(DAM) + 1, MID + 1), bucket = p.at(DAM - 4, p.bed(DAM) + 1, MID);
+        for (BlockPos b : List.of(kelp, bucket)) p.check(p.level.getBlockState(b).is(Registry.STREAM_POOL.get()), "in the pond as well: " + p.why(b));
+        p.set(kelp, Blocks.KELP);
+        p.set(bucket, Blocks.WATER);
         p.set(pole, Blocks.OAK_PLANKS);
         for (int i = 0; i < 300; i++) Dams.tick(p.level, p.clock++);
         p.run();
+        p.check(p.level.getBlockState(kelp).is(Blocks.KELP) && p.level.getBlockState(bucket).is(Registry.STREAM_POOL.get()), "kelp stays, a bucket's water is the pond's: " + p.why(bucket));
         p.check(p.level.getBlockState(pole).is(Blocks.OAK_PLANKS), "the plank stays in the pond");
         p.gone(wall);
         p.run();

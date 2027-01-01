@@ -744,8 +744,13 @@ final class Dams {
 
     /** Did we leave the block that stands where e was written? Our own kinds always; where the ledger is unsure, a dried bed's ground too. */
     private static boolean ours(BlockState cur, Entry e) {
-        return alike(cur, e.put.state) || cur.is(Registry.STREAM_POOL.get()) || cur.is(Registry.STREAM_BED.get()) || cur.is(Registry.STREAM_FALL.get())
+        return alike(cur, e.put.state) || ponds(cur, e) || cur.is(Registry.STREAM_POOL.get()) || cur.is(Registry.STREAM_BED.get()) || cur.is(Registry.STREAM_FALL.get())
             || e.unsure && e.was.bed.flatMap(Bed::host).filter(h -> alike(cur, h)).isPresent();
+    }
+
+    /** Water in a pond that isn't our block: from a bucket, kelp, or what a broken block leaves. It is the pond's, and goes with it. */
+    private static boolean ponds(BlockState cur, Entry e) {
+        return e.put.state.is(Registry.STREAM_POOL.get()) && !cur.is(Registry.STREAM_POOL.get()) && !cur.getFluidState().isEmpty() && !cur.hasProperty(BlockStateProperties.WATERLOGGED);
     }
 
     private static void write(Data data, Entry e) {
@@ -790,15 +795,22 @@ final class Dams {
             else if (e.unsure) write(data, new Entry(p, was, to, false));
             return;
         }
+        boolean water = e != null && ponds(cur, e);
+        if (water && to.equals(e.put) && !cur.is(Blocks.WATER)) return;   // (kelp, for as long as the pond stands)
         boolean keep = DamLand.planted(level::getBlockState, p, cur, data.placed) || (e != null ? !ours(cur, e) && !alike(cur, was.state) : !yields(cur, to.state));
         if (keep) {
             // (a fall waits under the block that replaced it)
             if (to.equals(was) && !was.state.is(Registry.STREAM_FALL.get())) strike(data, p);
+            // (waterlogged by something that fell in)
+            if (e != null && e.put.state.is(Registry.STREAM_POOL.get()) && cur.getOptionalValue(BlockStateProperties.WATERLOGGED).orElse(false))
+                level.setBlock(p, cur.setValue(BlockStateProperties.WATERLOGGED, false), 2 | 16);
             return;
         }
         if (to.equals(was)) strike(data, p);
         else write(data, new Entry(p, was, to, false));
-        level.setBlock(p, to.state, 2 | 16);   // (no neighbour updates, as the painter)
+        level.setBlock(p, to.state, water ? 3 : 2 | 16);   // (no neighbour updates, as the painter; but water that ran from a bucket dries up)
+        if (e != null && e.put.state.is(Registry.STREAM_POOL.get()) && level.getBlockState(p.above()).is(Blocks.LILY_PAD) && !level.getBlockState(p.above()).canSurvive(level, p.above()))
+            level.destroyBlock(p.above(), true);
         to.bed.ifPresent(b -> {
             b.put(level, p);
             level.sendBlockUpdated(p, to.state, to.state, 2);   // (a bed that was there already: its new line)
