@@ -61,6 +61,7 @@ final class DamGameTests {
         TESTS.put("turned_off", DamGameTests::turnedOff);
         TESTS.put("over_a_fall", p -> overAFall(p, false));
         TESTS.put("over_a_fall_and_its_lip", p -> overAFall(p, true));
+        TESTS.put("a_spring_in_the_valley", DamGameTests::aSpringInTheValley);
         TESTS.put("a_trickle_into_a_pond", DamGameTests::aTrickleIntoAPond);
     }
 
@@ -481,6 +482,23 @@ final class DamGameTests {
         p.check(p.state(x - (lip ? 2 : 1), top, MID).is(Registry.STREAM_POOL.get()), "a pond to the brim: " + p.only().describe());
         p.sound(built);
         p.restart();
+        p.gone(wall);
+        p.run();
+        p.asBefore("the dam gone");
+    }
+
+    /** Water that runs across the valley above the dam is no wall: the pond takes its place, and it is back after that. */
+    private static void aSpringInTheValley(Plot p) {
+        for (int z = MID - 4; z <= MID + 4; z++)
+            for (int y = p.bed(DAM) + 1; y <= p.bed(DAM) + 3; y++) {
+                BlockPos b = p.at(DAM - 3, y, z);
+                p.level.setBlock(b, Blocks.WATER.defaultBlockState().setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 8), 2 | 16);
+                p.before.put(b, Dams.Cell.at(p.level, b));
+            }
+        var wall = p.wall(DAM, 4, 1, Blocks.STONE_BRICKS);
+        p.run();
+        p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
+        p.check(p.state(DAM - 3, p.bed(DAM) + 1, MID + 3).is(Registry.STREAM_POOL.get()), "the pond where it ran");
         p.gone(wall);
         p.run();
         p.asBefore("the dam gone");

@@ -64,11 +64,11 @@ public final class DamLand implements Detour.Land {
     final Network.Segment[] owner = new Network.Segment[SIZE * SIZE];
     private final int[] bedY = new int[SIZE * SIZE];
     private final byte[] known = new byte[SIZE * SIZE], shut = new byte[SIZE * SIZE];
-    /** What the cells from cellY up are, read on demand: OPEN, FULL, FRAIL, OTHER, or a culvert along x or z; 0 not read yet. */
+    /** What the cells from cellY up are, read on demand: OPEN, FULL, FRAIL, OTHER, a culvert along x or z, or water that RUNS there; 0 not read yet. */
     private final byte[] cells = new byte[SIZE * SIZE * CELLS_HIGH];
     private final int cellY;
     private static final int CELLS_HIGH = 64;
-    private static final byte OPEN = 1, FULL = 2, FRAIL = 3, OTHER = 4, PIPE_X = 5, PIPE_Z = 6;
+    private static final byte OPEN = 1, FULL = 2, FRAIL = 3, OTHER = 4, PIPE_X = 5, PIPE_Z = 6, RUNS = 7;
     private final Map<Long, List<Network.Segment>> starts = new HashMap<>(), ends = new HashMap<>();
     private Set<Network.Segment> up = Set.of(), down = Set.of();
     /** The segment the dam stands on, its blocked columns and the blocks in them, and the dam's middle and the way downstream. */
@@ -335,7 +335,7 @@ public final class DamLand implements Detour.Land {
         if (at >= 0 && cells[at] != 0) return cells[at];
         BlockState s = state(i, y);
         byte c = s.is(Registry.LETS_THROUGH) && s.hasProperty(BlockStateProperties.HORIZONTAL_AXIS) ? s.getValue(BlockStateProperties.HORIZONTAL_AXIS) == Direction.Axis.X ? PIPE_X : PIPE_Z
-            : open(s) && !(planted(b -> state(i, b.getY()), pos(i, y), s, placed)) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
+            : runs(s) ? RUNS : open(s) && !(planted(b -> state(i, b.getY()), pos(i, y), s, placed)) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
         if (at >= 0) cells[at] = c;
         return c;
     }
@@ -346,9 +346,14 @@ public final class DamLand implements Detour.Land {
         return c == OPEN || c >= PIPE_X;
     }
 
-    /** Nothing there, a wild plant or thin snow, our own water, or a culvert. */
+    /** Water that runs there from a spring or a bucket: a pond takes its place, and it comes back after it. */
+    static boolean runs(BlockState s) {
+        return s.is(Blocks.WATER) && !s.getFluidState().isSource();
+    }
+
+    /** Nothing there, a wild plant or thin snow, our own water, a spring's trickle, or a culvert. */
     public static boolean open(BlockState s) {
-        return s.isAir() || s.is(Registry.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_POOL.get())
+        return s.isAir() || runs(s) || s.is(Registry.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_POOL.get())
             || (Watershed.clearable(s) || wild(s)) && s.getFluidState().isEmpty() && !s.hasBlockEntity() && !s.is(BlockTags.CROPS);
     }
 
@@ -467,7 +472,7 @@ public final class DamLand implements Detour.Land {
     @Override
     public boolean water(int i, int y) {
         byte c = cell(i, y);
-        if (c == OTHER) return state(i, y).getFluidState().is(FluidTags.WATER) && openWater(i, y);
+        if (c == OTHER || c == RUNS) return state(i, y).getFluidState().is(FluidTags.WATER) && openWater(i, y);
         if (c != FULL || !open(i, y + 1)) return false;
         return state(i, y).is(Registry.STREAM_BED.get()) ? !ours(i) : Lakes.active() && Lakes.lakeAt(x(i), z(i)) >= 0;
     }
