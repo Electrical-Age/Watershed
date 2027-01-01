@@ -13,6 +13,14 @@ repositories {
     mavenCentral()
 }
 
+// GameTests (runGameTestServer): with the mod in development, not in its jar.
+sourceSets {
+    gameTest {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
+}
+
 neoForge {
     version = project.neo_version
     runs {
@@ -32,6 +40,7 @@ neoForge {
     mods {
         "${mod_id}" {
             sourceSet(sourceSets.main)
+            sourceSet(sourceSets.gameTest)
         }
     }
 }

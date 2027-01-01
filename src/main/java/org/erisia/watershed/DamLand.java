@@ -1,0 +1,340 @@
+package org.erisia.watershed;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import org.erisia.watershed.core.Detour;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+
+/**
+ * The land round a dam as Detour sees it: a window of columns numbered z * SIZE + x, with every block the dams' water changed
+ * (Dams' ledger) as it was before. Also finds what blocks the stream there.
+ */
+final class DamLand implements Detour.Land {
+    static final int HALF = 56, SIZE = 2 * HALF;
+    /** No stream bed in the column. */
+    static final int NO_BED = Integer.MIN_VALUE;
+    private static final int UNREAD = NO_BED + 1;
+    /** How far along the stream and across it blocks still belong to one dam. */
+    private static final int REACH = 16;
+    /** Water cells in the 5 x 5 round a column that make it a lake, a river or the sea, not somebody's bucket. */
+    private static final int OPEN_WATER = 12;
+
+    final ServerLevel level;
+    private final BiFunction<BlockPos, BlockState, BlockState> was;
+    final int ox, oz;
+    private final int cx0, cz0, chunksWide;
+    private final LevelChunk[] chunks;
+    private final List<BoundingBox> structures = new ArrayList<>();
+    final Network.Segment[] owner = new Network.Segment[SIZE * SIZE];
+    private final int[] bedY = new int[SIZE * SIZE];
+    private final byte[] known = new byte[SIZE * SIZE], shut = new byte[SIZE * SIZE];
+    private final Map<Long, List<Network.Segment>> starts = new HashMap<>(), ends = new HashMap<>();
+    private Set<Network.Segment> up = Set.of(), down = Set.of();
+    /** The segment the dam stands on, its blocked columns and the blocks in them, and the dam's middle and the way downstream. */
+    Network.Segment here;
+    final Set<Integer> columns = new LinkedHashSet<>();
+    final List<BlockPos> blocks = new ArrayList<>();
+    double cx, cz, fx, fz;
+
+    /** was: the block that was at a position whose block is now the second argument. */
+    DamLand(ServerLevel level, BlockPos mid, BiFunction<BlockPos, BlockState, BlockState> was) {
+        this.level = level;
+        this.was = was;
+        ox = mid.getX() - HALF;
+        oz = mid.getZ() - HALF;
+        cx0 = ox >> 4;
+        cz0 = oz >> 4;
+        chunksWide = SIZE / 16 + 1;
+        chunks = new LevelChunk[chunksWide * chunksWide];
+        Arrays.fill(bedY, UNREAD);
+        Set<Network.Segment> segs = new LinkedHashSet<>();
+        for (int a = 0; a < chunksWide; a++)
+            for (int b = 0; b < chunksWide; b++) {
+                LevelChunk c = chunks[b * chunksWide + a] = level.getChunkSource().getChunkNow(cx0 + a, cz0 + b);
+                if (c != null)
+                    for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s -> true))
+                        for (var box : Watershed.keepDry(st)) if (!structures.contains(box)) structures.add(box);
+                for (var s : Watershed.network.segmentsIn(cx0 + a, cz0 + b)) if (s.width() >= 0 && !Float.isNaN(s.y())) segs.add(s);
+            }
+        double[] best = new double[SIZE * SIZE];
+        Arrays.fill(best, Double.MAX_VALUE);
+        for (var s : segs) {   // (as Shaper.bedAt)
+            starts.computeIfAbsent(key(s.x1(), s.z1()), k -> new ArrayList<>()).add(s);
+            ends.computeIfAbsent(key(s.x2(), s.z2()), k -> new ArrayList<>()).add(s);
+            double r = Math.max(0.75, s.width() / 2);
+            for (int a = Math.max(ox, (int) Math.floor(Math.min(s.x1(), s.x2()) - r)); a <= Math.min(ox + SIZE - 1, Math.max(s.x1(), s.x2()) + r); a++)
+                for (int b = Math.max(oz, (int) Math.floor(Math.min(s.z1(), s.z2()) - r)); b <= Math.min(oz + SIZE - 1, Math.max(s.z1(), s.z2()) + r); b++) {
+                    double d = s.distance(a + 0.5, b + 0.5);
+                    int i = at(a, b);
+                    if (d <= r && d < best[i]) {
+                        best[i] = d;
+                        owner[i] = s;
+                    }
+                }
+        }
+    }
+
+    static long key(float x, float z) {
+        return (long) Float.floatToIntBits(x) << 32 | Float.floatToIntBits(z) & 0xffffffffL;
+    }
+
+    int at(int x, int z) {
+        return (z - oz) * SIZE + x - ox;
+    }
+
+    int x(int i) {
+        return i % SIZE + ox;
+    }
+
+    int z(int i) {
+        return i / SIZE + oz;
+    }
+
+    BlockPos pos(int i, int y) {
+        return new BlockPos(x(i), y, z(i));
+    }
+
+    private LevelChunk chunk(int i) {
+        return chunks[((z(i) >> 4) - cz0) * chunksWide + (x(i) >> 4) - cx0];
+    }
+
+    /** The block in column i at y, without the dams' water. */
+    BlockState state(int i, int y) {
+        LevelChunk c = chunk(i);
+        if (c == null) return Blocks.VOID_AIR.defaultBlockState();
+        BlockPos p = pos(i, y);
+        return was.apply(p, c.getBlockState(p));
+    }
+
+    // --- the stream ----------------------------------------------------------------------------------------------------
+
+    /** The level of the network's bed in column i as it is in the world, or NO_BED. */
+    int bedLevel(int i) {
+        if (bedY[i] != UNREAD) return bedY[i];
+        int r = NO_BED;
+        if (owner[i] != null && chunk(i) != null)
+            for (int y = (int) owner[i].y() + 3; y >= (int) owner[i].y() - 1; y--)
+                if (state(i, y).is(Registry.STREAM_BED.get())) {
+                    r = y;
+                    break;
+                }
+        return bedY[i] = r;
+    }
+
+    private boolean ours(int i) {
+        return owner[i] != null && (up.contains(owner[i]) || down.contains(owner[i])) && bedLevel(i) != NO_BED;
+    }
+
+    /** How far column i lies down the stream from the dam. */
+    double forward(int i) {
+        return (x(i) + 0.5 - cx) * fx + (z(i) + 0.5 - cz) * fz;
+    }
+
+    double away(int i) {
+        return Math.hypot(x(i) + 0.5 - cx, z(i) + 0.5 - cz);
+    }
+
+    private boolean above(int i) {
+        return ours(i) && !columns.contains(i) && up.contains(owner[i]) && forward(i) < 0;
+    }
+
+    private boolean below(int i) {
+        return ours(i) && !columns.contains(i) && down.contains(owner[i]) && (forward(i) > 0 || owner[i] != here && away(i) > 12);
+    }
+
+    private static Set<Network.Segment> walk(Network.Segment from, Function<Network.Segment, List<Network.Segment>> next) {
+        Set<Network.Segment> seen = new HashSet<>(Set.of(from));
+        ArrayDeque<Network.Segment> q = new ArrayDeque<>(seen);
+        while (!q.isEmpty())
+            for (var n : next.apply(q.poll())) if (seen.add(n)) q.add(n);
+        return seen;
+    }
+
+    // --- the dam -------------------------------------------------------------------------------------------------------
+
+    /** Does the block at p hold a stream back: as wide as the block, at least half high, and not tagged as a culvert? */
+    static boolean blocks(ServerLevel level, BlockPos p) {
+        BlockState s = level.getBlockState(p);
+        if (s.isAir() || s.is(Dams.LETS_THROUGH) || s.is(Registry.STREAM_BED.get())) return false;
+        var c = s.getCollisionShape(level, p);
+        return !c.isEmpty() && c.min(Direction.Axis.X) <= 0 && c.max(Direction.Axis.X) >= 1 && c.min(Direction.Axis.Z) <= 0
+            && c.max(Direction.Axis.Z) >= 1 && c.min(Direction.Axis.Y) <= 0.5 && c.max(Direction.Axis.Y) >= 0.5;
+    }
+
+    /** The block in column i standing in the stream: on its bed, or as high as the placed one (at y0) where water falls into
+     *  the column; null if none. (Other heights are the land's own: a cliff beside a fall.) */
+    private BlockPos obstacle(int i, int y0) {
+        int y = bedLevel(i), top = y + 1;
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            int n = i + d.getStepZ() * SIZE + d.getStepX();
+            if (owner[n] != null && bedLevel(n) != NO_BED) top = Math.max(top, bedLevel(n));
+        }
+        if (blocks(level, pos(i, y + 1))) return pos(i, y + 1);
+        return y0 > y && y0 <= top && blocks(level, pos(i, y0)) ? pos(i, y0) : null;
+    }
+
+    /** Finds the dam the block at p belongs to. Null if it holds the stream back, or why not. */
+    String dam(BlockPos p) {
+        if (!blocks(level, p)) return "That block doesn't hold water back.";
+        int at = at(p.getX(), p.getZ());
+        if (owner[at] == null || bedLevel(at) == NO_BED) return "No stream there.";
+        columns.clear();
+        blocks.clear();
+        cx = cz = 0;
+        here = owner[at];
+        up = walk(here, s -> ends.getOrDefault(key(s.x1(), s.z1()), List.of()));
+        down = walk(here, s -> starts.getOrDefault(key(s.x2(), s.z2()), List.of()));
+        double l = Math.max(1e-6, Math.hypot(here.x2() - here.x1(), here.z2() - here.z1()));
+        fx = (here.x2() - here.x1()) / l;
+        fz = (here.z2() - here.z1()) / l;
+        ArrayDeque<Integer> q = new ArrayDeque<>(List.of(at));
+        columns.add(at);
+        while (!q.isEmpty()) {
+            int i = q.poll();
+            BlockPos b = obstacle(i, p.getY());
+            if (b == null) return "That block isn't in the water.";
+            blocks.add(b);
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dz = -1; dz <= 1; dz++) {
+                    int n = i + dz * SIZE + dx;
+                    if (Math.abs(x(n) - p.getX()) <= REACH && Math.abs(z(n) - p.getZ()) <= REACH && !columns.contains(n) && ours(n) && obstacle(n, p.getY()) != null) {
+                        columns.add(n);
+                        q.add(n);
+                    }
+                }
+        }
+        for (int i : columns) {
+            cx += (x(i) + 0.5) / columns.size();
+            cz += (z(i) + 0.5) / columns.size();
+        }
+        if (flows(columns)) return "The stream still gets past.";
+        return flows(Set.of()) ? null : "The stream was already cut here.";
+    }
+
+    /** Does the water get from above the dam to below it through the stream's own columns, but for those closed? */
+    private boolean flows(Set<Integer> closed) {
+        int far = REACH + 4;
+        ArrayDeque<Integer> q = new ArrayDeque<>();
+        Set<Integer> seen = new HashSet<>();
+        for (int i = 0; i < owner.length; i++) if (owner[i] != null && above(i) && away(i) < far && seen.add(i)) q.add(i);
+        while (!q.isEmpty()) {
+            int i = q.poll();
+            if (below(i)) return true;
+            if (away(i) > far) continue;
+            for (int n : new int[]{i + 1, i - 1, i + SIZE, i - SIZE}) if (!closed.contains(n) && ours(n) && seen.add(n)) q.add(n);
+        }
+        return false;
+    }
+
+    /** The column of the stream just above the dam, or -1. */
+    int start() {
+        int start = -1;
+        for (int i = 0; i < owner.length; i++) if (owner[i] != null && above(i) && (start < 0 || away(i) < away(start))) start = i;
+        return start;
+    }
+
+    // --- Detour.Land ---------------------------------------------------------------------------------------------------
+
+    @Override
+    public boolean known(int i) {
+        if (known[i] == 0) {
+            LevelChunk c = chunk(i);
+            known[i] = (byte) (c != null && Watershed.painted.contains(c.getPos().pack()) && StasisCompat.landRunning(level, pos(i, top(i))) ? 1 : 2);
+        }
+        return known[i] == 1;
+    }
+
+    private int top(int i) {
+        return chunk(i).getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x(i) & 15, z(i) & 15);
+    }
+
+    @Override
+    public boolean open(int i, int y) {
+        return open(state(i, y));
+    }
+
+    /** Nothing there, a wild plant or thin snow, our own water, or a culvert. */
+    static boolean open(BlockState s) {
+        return s.isAir() || s.is(Dams.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || s.is(Registry.STREAM_POOL.get())
+            || Watershed.clearable(s) && s.getFluidState().isEmpty() && !s.hasBlockEntity() && !s.is(BlockTags.CROPS);
+    }
+
+    @Override
+    public boolean full(int i, int y) {
+        BlockState s = state(i, y);
+        return !open(s) && s.getFluidState().isEmpty() && !s.getCollisionShape(level, pos(i, y)).isEmpty();
+    }
+
+    @Override
+    public boolean frail(int i, int y) {
+        BlockState s = state(i, y);
+        return !open(s) && s.getFluidState().isEmpty() && s.getCollisionShape(level, pos(i, y)).isEmpty();
+    }
+
+    @Override
+    public boolean solid(int i, int y0, int y1) {
+        for (int y = y0; y <= y1; y++) if (!full(i, y)) return false;
+        return true;
+    }
+
+    /** Ground a bed can be cut into: natural, and none of the dam's own. */
+    boolean soil(int i, int y) {
+        BlockState s = state(i, y);
+        return !columns.contains(i) && Watershed.naturalBlock(s) && !s.is(BlockTags.LOGS) && !s.is(BlockTags.LEAVES) && !s.hasBlockEntity()
+            && s.getFluidState().isEmpty() && (s.isCollisionShapeFullBlock(level, pos(i, y)) || s.is(Blocks.MUD));   // (the painter's own banks)
+    }
+
+    /** A generated structure's ground, but for a stream that runs through it. */
+    @Override
+    public boolean shut(int i) {
+        if (shut[i] == 0) shut[i] = (byte) (bedLevel(i) == NO_BED && Watershed.inStructure(structures, x(i), top(i), z(i)) ? 1 : 2);
+        return shut[i] == 1;
+    }
+
+    @Override
+    public boolean bed(int i) {
+        return ours(i);
+    }
+
+    @Override
+    public boolean goal(int i, int y) {
+        return below(i) && bedLevel(i) == y;
+    }
+
+    @Override
+    public boolean water(int i, int y) {
+        BlockState s = state(i, y);
+        if (s.getFluidState().is(FluidTags.WATER)) return openWater(i, y);
+        if (!full(i, y) || !open(i, y + 1)) return false;
+        return s.is(Registry.STREAM_BED.get()) ? !ours(i) : Lakes.active() && Lakes.lakeAt(x(i), z(i)) >= 0;
+    }
+
+    private boolean openWater(int i, int y) {
+        int n = 0;
+        for (int dx = -2; dx <= 2; dx++)
+            for (int dz = -2; dz <= 2; dz++) {
+                int a = i % SIZE + dx, b = i / SIZE + dz;
+                if (a >= 0 && b >= 0 && a < SIZE && b < SIZE && state(b * SIZE + a, y).getFluidState().is(FluidTags.WATER)) n++;
+            }
+        return n >= OPEN_WATER;
+    }
+}

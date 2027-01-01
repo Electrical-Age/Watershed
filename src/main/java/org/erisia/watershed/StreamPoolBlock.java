@@ -2,28 +2,38 @@ package org.erisia.watershed;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
-import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-/** The still pool behind a dam in a stream (Diversions). Not a fluid: it can't flow, flood or fill a bucket. */
+/** The water behind a dam in a stream (Dams), and where it runs over something built. Not a fluid: it can't flow, flood or fill a bucket. */
 public class StreamPoolBlock extends Block {
-    /** The pool's surface (the block is a little lower). */
-    public static final BooleanProperty TOP = BooleanProperty.create("top");
+    /** FULL: water over it. TOP: a pond's surface, a little lower than the block. FILM: thin water over a built floor. */
+    public enum Part implements StringRepresentable {
+        FULL, TOP, FILM;
+
+        @Override
+        public String getSerializedName() {
+            return name().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
+    public static final EnumProperty<Part> PART = EnumProperty.create("part", Part.class);
 
     public StreamPoolBlock(Properties p) {
         super(p);
-        registerDefaultState(stateDefinition.any().setValue(TOP, true));
+        registerDefaultState(stateDefinition.any().setValue(PART, Part.TOP));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> b) {
-        b.add(TOP);
+        b.add(PART);
     }
 
     @Override
@@ -33,6 +43,6 @@ public class StreamPoolBlock extends Block {
 
     @Override
     protected boolean skipRendering(BlockState state, BlockState neighbour, Direction side) {
-        return neighbour.is(this) || super.skipRendering(state, neighbour, side);
+        return neighbour.is(this) && (neighbour.getValue(PART) != Part.FILM || state.getValue(PART) == Part.FILM) || super.skipRendering(state, neighbour, side);
     }
 }

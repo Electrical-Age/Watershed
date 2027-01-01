@@ -1,6 +1,13 @@
 {
   "variants": {
-    "top=true": { "model": "watershed:block/stream_pool_top" },
-    "top=false": { "model": "watershed:block/stream_pool" }
+    "part=full": {
+      "model": "watershed:block/stream_pool"
+    },
+    "part=top": {
+      "model": "watershed:block/stream_pool_top"
+    },
+    "part=film": {
+      "model": "watershed:block/stream_pool_film"
+    }
   }
 }

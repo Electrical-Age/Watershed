@@ -3,11 +3,13 @@ package org.erisia.watershed;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import org.erisia.watershed.core.NetCells;
 
-/** The config (config/watershed-local.toml): what the network compute uses. */
+/** The config (config/watershed-local.toml): what the network compute uses, and how the streams behave. */
 final class Config {
     static final ModConfigSpec SPEC;
     static final ModConfigSpec.DoubleValue STREAMS, RAINFALL;
     static final ModConfigSpec.IntValue MIN_SPRING;
+    /** Do blocks placed across a stream hold its water back (Dams)? */
+    static final ModConfigSpec.BooleanValue DAMS;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -19,6 +21,11 @@ final class Config {
             .defineInRange("rainfall", 1.0, 0.1, 10.0);
         MIN_SPRING = b.comment("Streams shorter than this from their spring (blocks) are dropped. 0 keeps all.")
             .defineInRange("minSpring", 32, 0, 1024);
+        b.pop();
+        b.comment("Streams in the world").push("streams");
+        DAMS = b.comment("Blocks placed across a stream's whole width dam it: the water backs up into a pond, runs off at the lowest",
+                "way out, and the bed it no longer uses dries up. Turned off, every dammed stream goes back to its bed.")
+            .define("dams", true);
         b.pop();
         SPEC = b.build();
     }

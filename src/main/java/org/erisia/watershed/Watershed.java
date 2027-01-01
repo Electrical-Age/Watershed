@@ -57,7 +57,7 @@ public final class Watershed {
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.LOCAL, Config.SPEC);
         Registry.register(modBus);
         LakeReservoirs.register();
-        Diversions.register();
+        Dams.register();
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, Watershed::started);
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class, Watershed::commands);
         NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, Watershed::chunkLoaded);
@@ -377,8 +377,8 @@ public final class Watershed {
                 src.sendSuccess(() -> Component.literal(ok ? "Computing the network in the background (/watershed status)." : "A compute is already running."), true);
                 return ok ? 1 : 0;
             }))
-            .then(Diversions.damCommand())
-            .then(Diversions.listCommand())
+            .then(Dams.damCommand())
+            .then(Dams.listCommand())
             .then(Commands.literal("info").executes(c -> {
                 var src = c.getSource();
                 src.sendSuccess(() -> Component.literal(network == null ? "No network." : "Network: " + network.segmentCount + " segments, "
