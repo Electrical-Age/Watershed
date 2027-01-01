@@ -68,21 +68,26 @@ public final class StreamFallModel implements DynamicBlockStateModel {
         Direction d = state.getValue(StreamFallBlock.FACING);
         boolean top = state.getValue(StreamFallBlock.TOP);
         boolean[] m = pieces == null || pieces.length == 0 ? null : StreamBedModel.waterMask(pieces, data.get(StreamBedEntity.WET), StreamBedModel.mask(pieces));
+        QuadCollection.Builder qb = new QuadCollection.Builder();
+        MutableQuad q = new MutableQuad();
+        // where ballast slopes into the cell, the water runs down over that, and falls only past what stands higher
+        float[] slope = m == null ? null : Slopes.in(level, pos, random);
+        if (slope != null)
+            for (int px = 0; px < 16; px++)
+                for (int pz = 0; pz < 16; pz++) if (StreamBedModel.at(m, px, pz) && Slopes.covers(slope, px, pz)) Slopes.water(q, qb, water, slope, px, pz, 0);
         // the pixels along side d that the water reaches (AdventurAgent: sheets as wide as the groove made curtains of a
         // 3-pixel stream); none: nothing drawn
         boolean[] edge = new boolean[16];
         boolean any = false;
         for (int i = 0; i < 16; i++) {
             int px = d == Direction.WEST ? 0 : d == Direction.EAST ? 15 : i, pz = d == Direction.NORTH ? 0 : d == Direction.SOUTH ? 15 : i;
-            edge[i] = m != null && StreamBedModel.at(m, px, pz);
+            edge[i] = m != null && StreamBedModel.at(m, px, pz) && (slope == null || Slopes.at(slope, d == Direction.EAST ? 16 : px, d == Direction.SOUTH ? 16 : pz) < 0.9f);
             any |= edge[i];
         }
         if (!any) {
-            parts.add(new SimpleModelWrapper(new QuadCollection.Builder().build(), false, water));
+            parts.add(new SimpleModelWrapper(qb.build(), false, water));
             return;
         }
-        QuadCollection.Builder qb = new QuadCollection.Builder();
-        MutableQuad q = new MutableQuad();
         float y1 = top ? StreamBedModel.WATER : 1;
         for (int i = 0; i < 16; ) {
             if (!edge[i]) {

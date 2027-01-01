@@ -42,7 +42,7 @@ final class DamWater {
     static Map<BlockPos, Dams.Claim> lay(DamLand land, Detour.Way way, java.util.function.Function<BlockPos, Optional<Dams.Bed>> bedWas) {
         DamWater w = new DamWater(land, way, bedWas);
         w.pond();
-        if (way.path().length > 1) w.bed();
+        if (way.path().size() > 1) w.bed();
         return w.claims;
     }
 
@@ -60,16 +60,14 @@ final class DamWater {
     }
 
     private void pond() {
-        List<Integer> columns = new ArrayList<>(way.pond().keySet());
-        columns.sort(Comparator.comparingDouble(land::away));
-        int each = Math.max(1, columns.size() / POND_STEPS), n = 0;
-        for (int i : columns) {
-            int to = way.pond().get(i), y = way.floor().get(i) + 1;
-            for (; y <= to && land.open(i, y); y++) {
-                if (land.state(i, y).is(Dams.LETS_THROUGH)) continue;
-                set(land.pos(i, y), pool(y == to || !land.open(i, y + 1) ? StreamPoolBlock.Part.TOP : StreamPoolBlock.Part.FULL), null);
-            }
-            if (land.open(i, y)) clear(i, y);
+        List<Detour.Pool> pools = new ArrayList<>(way.pond());
+        pools.sort(Comparator.comparingDouble((Detour.Pool p) -> land.away(p.column())).thenComparingInt(Detour.Pool::floor));
+        int each = Math.max(1, pools.size() / POND_STEPS), n = 0;
+        for (var p : pools) {
+            int i = p.column();
+            for (int y = p.floor() + 1; y <= p.top(); y++)
+                if (!land.state(i, y).is(Dams.LETS_THROUGH)) set(land.pos(i, y), pool(y == p.top() ? StreamPoolBlock.Part.TOP : StreamPoolBlock.Part.FULL), null);
+            if (land.open(i, p.top() + 1)) clear(i, p.top() + 1);
             if (++n % each == 0) step++;
         }
         step++;
@@ -82,32 +80,34 @@ final class DamWater {
     // --- the new bed ---------------------------------------------------------------------------------------------------
 
     private void bed() {
-        int[] path = way.path();
+        List<Detour.Step> path = way.path();
         float width = (float) Math.min(MAX_WIDTH, land.here.width());
         // its line: from the old water to the new, through the middles of the sides between the columns
         List<Network.Segment> line = new ArrayList<>();
-        float[] from = middle(path[0]);
-        for (int k = 1; k < path.length; k++) {
-            float[] to = {(land.x(path[k - 1]) + land.x(path[k])) / 2f + 0.5f, (land.z(path[k - 1]) + land.z(path[k])) / 2f + 0.5f};
+        float[] from = middle(path.getFirst().column());
+        for (int k = 1; k < path.size(); k++) {
+            float[] to = {(land.x(path.get(k - 1).column()) + land.x(path.get(k).column())) / 2f + 0.5f, (land.z(path.get(k - 1).column()) + land.z(path.get(k).column())) / 2f + 0.5f};
             line.add(segment(from, to, width));
             from = to;
         }
-        line.add(segment(from, middle(path[path.length - 1]), width));
+        line.add(segment(from, middle(path.getLast().column()), width));
         Set<Integer> onPath = new HashSet<>();
-        for (int i : path) onPath.add(i);
+        for (var s : path) onPath.add(s.column());
+        Set<Integer> still = new HashSet<>();
+        for (var p : way.pond()) still.add(p.column());
         Map<Integer, Integer> laid = new HashMap<>();
         int reach = (int) Math.ceil(width / 2);
-        for (int k = 0; k < path.length; k++, step++) {
-            int i = path[k], lv = way.level(i), before = k == 0 ? lv : way.level(path[k - 1]);
-            if (way.pond().containsKey(i) && lv > way.floor().get(i)) continue;
-            Direction in = k == 0 ? null : side(i, path[k - 1]);
+        for (int k = 0; k < path.size(); k++, step++) {
+            int i = path.get(k).column(), lv = path.get(k).level(), before = k == 0 ? lv : path.get(k - 1).level();
+            if (path.get(k).still()) continue;
+            Direction in = k == 0 ? null : side(i, path.get(k - 1).column());
             column(i, lv, before, in, line, width, laid);
             if (land.state(i, lv + 1).is(Dams.LETS_THROUGH)) continue;   // (in a pipe)
             // and as wide as the stream, where the ground beside it is as high
             for (int dx = -reach; dx <= reach; dx++)
                 for (int dz = -reach; dz <= reach; dz++) {
                     int n = i + dz * DamLand.SIZE + dx, a = i % DamLand.SIZE + dx, b = i / DamLand.SIZE + dz;
-                    if (a < 1 || b < 1 || a >= DamLand.SIZE - 1 || b >= DamLand.SIZE - 1 || laid.containsKey(n) || onPath.contains(n) || way.pond().containsKey(n)) continue;
+                    if (a < 1 || b < 1 || a >= DamLand.SIZE - 1 || b >= DamLand.SIZE - 1 || laid.containsKey(n) || onPath.contains(n) || still.contains(n)) continue;
                     double d = Math.min(line.get(k).distance(land.x(n) + 0.5, land.z(n) + 0.5), line.get(Math.max(0, k - 1)).distance(land.x(n) + 0.5, land.z(n) + 0.5));
                     if (d > width / 2 || !beside(n, lv)) continue;
                     int over = in != null && before > lv && laid.getOrDefault(next(n, in), lv) == before ? before : lv;

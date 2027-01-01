@@ -1,5 +1,6 @@
 package org.erisia.watershed.core;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -12,8 +13,9 @@ import java.util.Set;
  * Where a dammed stream's water goes: from where it stands to the nearest lower column it can reach at its level, again and
  * again, until it is back in its own bed below the dam or in other water. Where nothing lower is in reach it rises a block: a
  * pond. Works on the cells of a square window of columns numbered z * size + x; knows nothing of Minecraft.
- * <p>A column's level is its floor's: water runs in the top of the block there, or stands in the cells over it up to the
- * pond's level.
+ * <p>Water in a column has a floor: it runs in the top of the block there, or stands in the cells over it up to the pond's
+ * level. Under a cover and over it, or in a pipe and on its roof, are two floors of one column: the search goes by floors
+ * (numbered by node).
  */
 public final class Detour {
     /** Limits: columns looked at per rise and in all, blocks a pond rises, columns under ponds, columns of new bed, and a fall's height. */
@@ -62,25 +64,35 @@ public final class Detour {
     /** HOME: back in its own bed. OTHER: in other water. NONE: no way out. UNKNOWN: land that can't be read now would decide it. */
     public enum End { HOME, OTHER, NONE, UNKNOWN }
 
-    /**
-     * path: the columns from the start to the end, both included, side by side; empty without a way out. pond: the columns
-     * under still water and its level (without a way out: the highest it stands shut in). floor: of every column in either.
-     * seen: the columns the water reached while looking, where a change may change its way. why: what stopped it, without a way out.
-     */
-    public record Way(End end, int[] path, Map<Integer, Integer> pond, Map<Integer, Integer> floor, Set<Integer> seen, String why) {
-        /** The water's level in column i of the path or the pond. */
-        public int level(int i) {
-            return pond.getOrDefault(i, floor.get(i));
+    /** Still water in a column, in the cells over its floor up to top; level: the pond's, higher than top under a cover. */
+    public record Pool(int column, int floor, int top, int level) {
+    }
+
+    /** The water in a column of the way: it runs on its floor, or stands up to level. */
+    public record Step(int column, int floor, int level) {
+        public boolean still() {
+            return level > floor;
         }
     }
 
-    private static final int SHUT = Integer.MAX_VALUE;
+    /**
+     * path: from the start to the end, both included, side by side; empty without a way out. pond: the still water (without a
+     * way out: the highest it stands shut in). seen: the columns the water reached while looking, where a change may change its
+     * way. why: what stopped it, without a way out.
+     */
+    public record Way(End end, List<Step> path, List<Pool> pond, Set<Integer> seen, String why) {
+        public static Way undecided(Set<Integer> seen, String why) {
+            return new Way(End.UNKNOWN, List.of(), List.of(), seen, why);
+        }
+    }
+
     /** How many columns further the water goes to not fall past a hollow. */
     private static final double HOLLOW = 6;
 
     private final Land land;
     private final int size;
-    private final Map<Integer, Integer> pond = new HashMap<>(), floor = new HashMap<>();
+    /** The ponds' levels, by node. */
+    private final Map<Integer, Integer> pond = new HashMap<>();
     /** The pond at the dam as it last stood with no way out. */
     private Map<Integer, Integer> closed = Map.of();
     private final Set<Integer> seen = new HashSet<>();
@@ -103,33 +115,51 @@ public final class Detour {
         if (home.end == End.NONE) home = way;
         Set<Integer> both = new HashSet<>(way.seen);
         both.addAll(home.seen);
-        return new Way(home.end, home.path, home.pond, home.floor, both, home.why);
+        return new Way(home.end, home.path, home.pond, both, home.why);
+    }
+
+    private static final int DEEPEST = -1024;
+
+    /** The water on floor f of column i. */
+    private int node(int i, int f) {
+        return (f - DEEPEST) * size * size + i;
+    }
+
+    private int column(int node) {
+        return node % (size * size);
+    }
+
+    private int floor(int node) {
+        return node / (size * size) + DEEPEST;
+    }
+
+    private int level(int node) {
+        return pond.getOrDefault(node, floor(node));
     }
 
     private Way run(int start, int y) {
-        List<Integer> path = new ArrayList<>(List.of(start));
-        floor.put(start, y);
-        int at = start, level = y, lookedAll = 0;
+        int first = node(start, y), at = first, level = y, lookedAll = 0;
+        List<Integer> path = new ArrayList<>(List.of(first));
+        ArrayDeque<Integer> froms = new ArrayDeque<>();   // (where each leg of the path began, and the water left for it)
         while (true) {
             Map<Integer, Double> dist = new HashMap<>();
-            Map<Integer, Integer> prev = new HashMap<>(), floors = new HashMap<>();
+            Map<Integer, Integer> prev = new HashMap<>();
             PriorityQueue<double[]> q = new PriorityQueue<>((a, b) -> a[0] != b[0] ? Double.compare(a[0], b[0]) : Double.compare(a[1], b[1]));
             dist.put(at, 0.0);
-            floors.put(at, floor.get(at));
             q.add(new double[]{0, at});
             int hit = -1, lower = -1, looked = 0;
             int shut = -1, frail = -1;
             while (!q.isEmpty()) {
                 double[] top = q.poll();
-                int i = (int) top[1], f = floors.get(i);
-                if (top[0] > dist.get(i)) continue;
+                int from = (int) top[1], i = column(from), f = floor(from);
+                if (top[0] > dist.get(from)) continue;
                 if (lower >= 0 && top[0] > dist.get(lower) + prefer) break;
-                if (i != at && end(i, f) != null) {
-                    hit = i;
+                if (from != at && end(i, f) != null) {
+                    hit = from;
                     break;
                 }
-                if (i != at && pond.getOrDefault(i, f) < level) {
-                    if (lower < 0) lower = i;
+                if (from != at && level(from) < level) {
+                    if (lower < 0) lower = from;
                     if (prefer == 0) break;
                     continue;
                 }
@@ -144,22 +174,21 @@ public final class Detour {
                     return none("too far");
                 }
                 for (int n : new int[]{i + 1, i - 1, i + size, i - size}) {
-                    if (!land.known(n)) return new Way(End.UNKNOWN, new int[0], Map.of(), Map.of(), seen, "land that isn't there");
+                    if (!land.known(n)) return Way.undecided(seen, "land that isn't there");
                     if (f < level && land.frail(n, level)) frail = n;
-                    int fn = enter(i, f, cap, n, level);
-                    if (fn == SHUT) continue;
-                    if (land.shut(n)) {   // (over its ground the water could only stand, and then run in)
-                        if (fn < level) shut = n;
-                        continue;
-                    }
-                    // (a fall with ground behind it looks better than one past a hollow)
-                    int to = Math.min(level, f), ln = pond.getOrDefault(n, fn);
-                    double d = top[0] + (land.bed(n) ? 0.5 : 1) + (ln < to && !land.solid(i, ln + 1, to) ? HOLLOW : 0);
-                    if (d < dist.getOrDefault(n, Double.MAX_VALUE)) {
-                        dist.put(n, d);
-                        prev.put(n, i);
-                        floors.put(n, fn);
-                        q.add(new double[]{d, n});
+                    for (int fn : enter(i, f, cap, n, level)) {
+                        if (land.shut(n)) {   // (over its ground the water could only stand, and then run in)
+                            if (fn < level) shut = n;
+                            continue;
+                        }
+                        // (a fall with ground behind it looks better than one past a hollow)
+                        int next = node(n, fn), to = Math.min(level, f), ln = level(next);
+                        double d = top[0] + (land.bed(n) ? 0.5 : 1) + (ln < to && !land.solid(i, ln + 1, to) ? HOLLOW : 0);
+                        if (d < dist.getOrDefault(next, Double.MAX_VALUE)) {
+                            dist.put(next, d);
+                            prev.put(next, from);
+                            q.add(new double[]{d, next});
+                        }
                     }
                 }
             }
@@ -167,42 +196,50 @@ public final class Detour {
             if (hit < 0) {
                 if (shut >= 0) return none("a structure at ", shut);
                 if (frail >= 0) return none("something water would wash away at ", frail);
-                if (at == start) closed = new HashMap<>(pond);
-                level++;
-                for (var e : floors.entrySet()) {
-                    pond.put(e.getKey(), level);
-                    floor.putIfAbsent(e.getKey(), e.getValue());
+                // (a hollow under a cover that filled up to where the water fell in: that runs on from there)
+                while (!froms.isEmpty() && (!path.contains(froms.peek()) || level >= level(froms.peek()) && dist.containsKey(froms.peek()))) froms.pop();
+                if (!froms.isEmpty() && level >= level(froms.peek())) {
+                    at = froms.pop();
+                    level = level(at);
+                    path.subList(path.indexOf(at) + 1, path.size()).clear();
+                    continue;
                 }
-                if (level - floor.get(at) > MAX_RISE || pond.size() > MAX_POND) return none("too large a pond");
+                if (at == first) closed = new HashMap<>(pond);
+                level++;
+                for (int n : dist.keySet()) pond.put(n, level);
+                if (level - floor(at) > MAX_RISE || pond.size() > MAX_POND) return none("too large a pond");
                 continue;
             }
             List<Integer> leg = new ArrayList<>();
-            for (int i = hit; i != at; i = prev.get(i)) leg.add(i);
+            for (int n = hit; n != at; n = prev.get(n)) leg.add(n);
             for (int k = leg.size() - 1; k >= 0; k--) {
-                int i = leg.get(k), before = path.indexOf(i);
-                floor.putIfAbsent(i, floors.get(i));
+                int before = path.indexOf(leg.get(k));
                 if (before >= 0) path.subList(before + 1, path.size()).clear();   // (a pit filled up to where the water had come from)
-                else path.add(i);
+                else path.add(leg.get(k));
             }
-            if (path.stream().filter(i -> !land.bed(i) && !pond.containsKey(i)).count() > MAX_WAY) return none("too long a bed");
-            End end = end(hit, floors.get(hit));
-            if (end != null) {
-                floor.keySet().removeIf(i -> !pond.containsKey(i) && !path.contains(i));
-                return new Way(end, path.stream().mapToInt(Integer::intValue).toArray(), pond, floor, seen, "");
-            }
+            if (path.stream().filter(n -> !land.bed(column(n)) && !pond.containsKey(n)).count() > MAX_WAY) return none("too long a bed");
+            End end = end(column(hit), floor(hit));
+            if (end != null) return new Way(end, path.stream().map(n -> new Step(column(n), floor(n), level(n))).toList(), pools(pond), seen, "");
+            froms.push(at);
             at = hit;
-            level = pond.getOrDefault(hit, floor.get(hit));
+            level = level(hit);
         }
+    }
+
+    private List<Pool> pools(Map<Integer, Integer> pond) {
+        List<Pool> all = new ArrayList<>();
+        pond.forEach((n, l) -> all.add(new Pool(column(n), floor(n), cap(column(n), floor(n), l), l)));
+        return all;
     }
 
     private End end(int i, int f) {
         return land.goal(i, f) ? End.HOME : land.water(i, f) ? End.OTHER : null;
     }
 
-    /** The highest cell of column i that water on its floor f gets to, up to level: below a ceiling or a pipe's roof. */
+    /** The highest cell of column i that water on its floor f gets to, up to level: below a ceiling or a pipe, or in the pipe on f. */
     private int cap(int i, int f, int level) {
         int y = f;
-        while (y < level && land.open(i, y + 1) && !(y > f && pipe(i, y))) y++;
+        while (y < level && land.open(i, y + 1) && !(y > f && (pipe(i, y) || pipe(i, y + 1)))) y++;
         return y;
     }
 
@@ -213,31 +250,40 @@ public final class Detour {
     /** Does no pipe's side stand between columns i and n at cell y, where i's floor is f? (Two pipes side by side are one.) */
     private boolean free(int i, int f, int n, int y, boolean x) {
         boolean in = land.wall(n, y, x);
-        return y > f ? land.wall(i, y, x) == in : !in && !land.wall(i, f + 1, x);
+        return y > f ? land.wall(i, y, x) == in : !in && !land.wall(i, f + 1, x) && !(pipe(i, f) && pipe(n, f));
     }
 
     /**
-     * The floor of column n where water in column i, from its floor f (the top of the block there) up to level, comes in:
-     * through the highest open cell, or over the top of the block or the pipe at its level. cap: the highest cell of i it
-     * gets to. SHUT if it can't.
+     * The floors in column n of the water that comes in from column i, where it stands from its floor f (the top of the block
+     * there) up to level: through the open cells, the highest first, or over the top of the block or the pipe at its level.
+     * cap: the highest cell of i it gets to.
      */
-    private int enter(int i, int f, int cap, int n, int level) {
-        boolean x = Math.abs(n - i) == 1, brim = cap >= level, pond = this.pond.containsKey(n);
-        if (pond && this.pond.get(n) > level) return SHUT;
-        if (!pond && brim && land.full(n, level) && land.open(n, level + 1)) return land.wall(i, level + 1, x) == land.wall(n, level + 1, x) ? level : SHUT;
+    private List<Integer> enter(int i, int f, int cap, int n, int level) {
+        List<Integer> floors = new ArrayList<>(2);
+        boolean x = Math.abs(n - i) == 1, brim = level == f || cap >= level && !pipe(i, level) && land.open(i, level + 1);
+        if (brim && land.open(n, level + 1)) {
+            if (land.full(n, level) && land.wall(i, level + 1, x) == land.wall(n, level + 1, x)) floors.add(level);
+            else if (!land.full(n, level) && !land.wall(i, level + 1, x)) {
+                // (from the ground into a pipe that bridges a gap, and along it)
+                if (level == f && pipe(n, f + 1) && !land.wall(n, f + 1, x)) return List.of(f);
+                if (pipe(n, level) && !pipe(n, level + 1) && !(level == f && free(i, f, n, f, x))) floors.add(level);
+            }
+        }
+        int last = Integer.MAX_VALUE;   // (the floor of the cells already looked at)
         for (int y = Math.min(level, cap), low = Math.min(level, f + 1); y >= low; y--) {
-            if (!free(i, f, n, y, x)) continue;
-            if (pond) return floor.get(n);
+            if (y > last || !free(i, f, n, y, x)) continue;
             if (land.water(n, y)) {
                 if (land.wall(n, y + 1, x)) continue;
-                return y;
+                floors.add(y);
+                break;
             }
             if (!land.open(n, y)) continue;
             int to = y - 1;
-            while (!land.water(n, to) && land.open(n, to) && !pipe(n, to)) if (y - --to > MAX_FALL) return SHUT;
-            return to;
+            while (!pipe(n, to + 1) && !pipe(n, to) && !land.water(n, to) && land.open(n, to)) if (y - --to > MAX_FALL) return floors;
+            if (pond.getOrDefault(node(n, to), level) <= level) floors.add(to);
+            last = to;
         }
-        return !pond && brim && pipe(n, level) && land.open(n, level + 1) && !pipe(n, level + 1) && !land.wall(i, level + 1, x) ? level : SHUT;
+        return floors;
     }
 
     private Way none(String why, int i) {
@@ -245,7 +291,6 @@ public final class Detour {
     }
 
     private Way none(String why) {
-        floor.keySet().retainAll(closed.keySet());
-        return new Way(End.NONE, new int[0], closed, floor, seen, why);
+        return new Way(End.NONE, List.of(), pools(closed), seen, why);
     }
 }

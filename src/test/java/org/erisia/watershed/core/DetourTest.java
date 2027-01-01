@@ -68,19 +68,32 @@ class DetourTest {
 
     static int at(int x, int z) { return z * N + x; }
 
+    static boolean passes(Detour.Way w, int column) { return w.path().stream().anyMatch(s -> s.column() == column); }
+
+    /** The level of the way's water in a column, or the pond's. */
+    static int level(Detour.Way w, int column) {
+        return w.path().stream().filter(s -> s.column() == column).mapToInt(Detour.Step::level).findFirst()
+            .orElseGet(() -> w.pond().stream().filter(o -> o.column() == column).mapToInt(Detour.Pool::level).max().orElseThrow());
+    }
+
+    static int floor(Detour.Way w, int column) { return w.path().stream().filter(s -> s.column() == column).mapToInt(Detour.Step::floor).findFirst().orElseThrow(); }
+
     static Detour.Way find(Plain p) {
         var w = Detour.find(p, N, S, p.g[S]);
-        for (int k = 1; k < w.path().length; k++) {
-            int d = Math.abs(w.path()[k] - w.path()[k - 1]);
+        for (int k = 1; k < w.path().size(); k++) {
+            int d = Math.abs(w.path().get(k).column() - w.path().get(k - 1).column());
             assertTrue(d == 1 || d == N, "side by side");
-            assertTrue(w.level(w.path()[k]) <= w.level(w.path()[k - 1]), "never up");
+            assertTrue(w.path().get(k).level() <= w.path().get(k - 1).level(), "never up");
         }
         // no pond stands over a lower side that isn't its way out
-        w.pond().forEach((i, l) -> {
-            for (int n : new int[]{i + 1, i - 1, i + N, i - N})
-                for (int y = w.floor().get(i) + 1; y <= l; y++)
-                    assertTrue(!p.open(i, y) || !p.open(n, y) || p.wall(n, y, Math.abs(n - i) == 1) || w.pond().getOrDefault(n, -1) >= y || w.floor().containsKey(n), "a pond's open side at " + n + " " + y);
-        });
+        for (var o : w.pond())
+            for (int n : new int[]{o.column() + 1, o.column() - 1, o.column() + N, o.column() - N})
+                for (int y = o.floor() + 1; y <= o.top(); y++) {
+                    int c = y, i = o.column();
+                    boolean x = Math.abs(n - i) == 1;
+                    assertTrue(!p.open(i, y) || !p.open(n, y) || p.wall(n, y, x) || p.wall(i, y, x) || w.pond().stream().anyMatch(q -> q.column() == n && q.floor() < c && q.top() >= c)
+                        || w.path().stream().anyMatch(q -> q.column() == n), "a pond's open side at " + n + " " + y);
+                }
         return w;
     }
 
@@ -89,7 +102,7 @@ class DetourTest {
         var w = find(new Plain());
         assertEquals(End.HOME, w.end());
         assertTrue(w.pond().isEmpty());
-        assertEquals(5, w.path().length);
+        assertEquals(5, w.path().size());
     }
 
     @Test
@@ -97,9 +110,9 @@ class DetourTest {
         var w = find(Plain.valley(67));
         assertEquals(End.HOME, w.end());
         assertEquals(6, w.pond().size());
-        assertTrue(w.pond().values().stream().allMatch(l -> l == 67), "to the brim: " + w.pond());
-        assertEquals(at(D, D), w.path()[1]);
-        assertEquals(67, w.level(at(D, D)));
+        assertTrue(w.pond().stream().allMatch(o -> o.level() == 67), "to the brim: " + w.pond());
+        assertEquals(at(D, D), w.path().get(1).column());
+        assertEquals(67, level(w, at(D, D)));
     }
 
     @Test
@@ -110,8 +123,8 @@ class DetourTest {
         p.cell(D, 66, D + 3, true);                                // (the pipe: a block above the ditch's floor)
         var w = find(p);
         assertEquals(End.HOME, w.end());
-        assertTrue(w.pond().values().stream().allMatch(l -> l == 65 || l == 66), w.pond().toString());
-        assertEquals(65, w.floor().get(at(D, D + 3)));
+        assertTrue(w.pond().stream().allMatch(o -> o.level() == 65 || o.level() == 66), w.pond().toString());
+        assertEquals(65, floor(w, at(D, D + 3)));
     }
 
     /** A pipe three blocks longer than the dam is thick: the water leaves it at its end. */
@@ -123,7 +136,7 @@ class DetourTest {
         for (int x = D; x <= D + 3; x++) p.pipes.put(65L << 32 | at(x, D + 2), true);
         var w = find(p);
         assertEquals(End.HOME, w.end(), w.why());
-        assertTrue(java.util.Arrays.stream(w.path()).anyMatch(i -> i == at(D + 4, D + 2)), "past the pipe's end");
+        assertTrue(passes(w, at(D + 4, D + 2)), "past the pipe's end");
         for (int x = D; x <= D + 3; x++) p.pipes.put(65L << 32 | at(x, D + 2), false);
         assertEquals(End.NONE, find(p).end(), "not in through its side");
     }
@@ -146,7 +159,7 @@ class DetourTest {
             if (covered) assertEquals(End.NONE, w.end(), "in through its side");
             else {
                 assertEquals(End.OTHER, w.end(), w.why());
-                assertEquals(67, w.floor().get(at(D - 1, D + 1)), "over its roof");
+                assertEquals(67, floor(w, at(D - 1, D + 1)), "over its roof");
             }
         }
     }
@@ -161,7 +174,7 @@ class DetourTest {
         }
         var w = find(p);
         assertEquals(End.HOME, w.end(), w.why());
-        assertTrue(w.path().length < 10, "straight home: " + w.path().length);
+        assertTrue(w.path().size() < 10, "straight home: " + w.path().size());
         assertTrue(w.seen().stream().anyMatch(i -> i / N > D + 20), "the hillside counts too");
         p.unknown.add(at(D + 1, D + 1));
         assertEquals(End.UNKNOWN, find(p).end(), "not decided without the land on the way home");
@@ -174,7 +187,7 @@ class DetourTest {
         var w = find(p);
         assertEquals(End.HOME, w.end());
         assertTrue(w.pond().isEmpty());
-        assertEquals(64, w.level(at(D, D)));
+        assertEquals(64, level(w, at(D, D)));
     }
 
     @Test
@@ -182,9 +195,9 @@ class DetourTest {
         Plain p = Plain.valley(90);
         var w = find(p);   // (the rise's limit comes before the walls' top)
         assertEquals(End.NONE, w.end());
-        assertEquals(0, w.path().length);
+        assertEquals(0, w.path().size());
         assertEquals(6, w.pond().size());
-        assertTrue(w.pond().values().stream().allMatch(l -> l == 64 + Detour.MAX_RISE), w.pond().toString());
+        assertTrue(w.pond().stream().allMatch(o -> o.level() == 64 + Detour.MAX_RISE), w.pond().toString());
     }
 
     @Test
@@ -195,7 +208,7 @@ class DetourTest {
         var w = find(p);
         assertEquals(End.NONE, w.end());
         assertEquals(6, w.pond().size());
-        assertTrue(w.pond().values().stream().allMatch(l -> l == 67), "to the brim, not over the plain: " + w.pond());
+        assertTrue(w.pond().stream().allMatch(o -> o.level() == 67), "to the brim, not over the plain: " + w.pond());
     }
 
     @Test
@@ -206,8 +219,8 @@ class DetourTest {
         p.lake.add(at(D - 2, D + 8));
         var w = find(p);
         assertEquals(End.OTHER, w.end());
-        assertEquals(66, w.level(S));
-        assertEquals(at(D - 2, D + 8), w.path()[w.path().length - 1]);
+        assertEquals(66, level(w, S));
+        assertEquals(at(D - 2, D + 8), w.path().getLast().column());
     }
 
     @Test
@@ -219,7 +232,7 @@ class DetourTest {
         }
         var w = find(p);
         assertEquals(End.NONE, w.end());
-        assertTrue(w.pond().values().stream().allMatch(l -> l == 66), w.pond().toString());
+        assertTrue(w.pond().stream().allMatch(o -> o.level() == 66), w.pond().toString());
     }
 
     @Test
@@ -231,7 +244,7 @@ class DetourTest {
         }
         var w = find(p);
         assertEquals(End.NONE, w.end());
-        assertTrue(w.pond().values().stream().allMatch(l -> l == 66), w.pond().toString());
+        assertTrue(w.pond().stream().allMatch(o -> o.level() == 66), w.pond().toString());
     }
 
     @Test
@@ -253,6 +266,93 @@ class DetourTest {
         for (int x = D + 1; x < N; x++) for (int z = 0; z < N; z++) p.set(x, z, 60);
         var w = find(p);
         assertEquals(End.HOME, w.end());
-        assertFalse(java.util.Arrays.stream(w.path()).anyMatch(i -> i == at(D, D + 1)), "fell past the hollow");
+        assertFalse(passes(w, at(D, D + 1)), "fell past the hollow");
+    }
+
+    /** A hall beside the dam under a cover: the pond rises round it and over it, and out over the dam. */
+    @Test
+    void roundAndOverACover() {
+        for (boolean pipe : new boolean[]{false, true}) {
+            Plain p = Plain.valley(68);
+            for (int x = D - 3; x < D; x++) {   // (the only way to the dam leads under, and over, the cover)
+                long c = 66L << 32 | at(x, D);
+                if (pipe) p.pipes.put(c, false);
+                else p.cells.put(c, false);
+            }
+            var w = find(p);
+            assertEquals(End.HOME, w.end(), w.why());
+            assertEquals(68, level(w, at(D, D)), "over the dam");
+            assertEquals(2, w.pond().stream().filter(o -> o.column() == at(D - 2, D)).count(), "water under the cover and over it");
+        }
+    }
+
+    /** Water on a pipe's roof, or beside its end under the ground, doesn't drop into the next piece. */
+    @Test
+    void alongAPipesRoof() {
+        Plain p = Plain.valley(80);
+        for (int x = D; x < N; x++) p.set(x, D, x < D + 6 ? 64 : 60);
+        for (int x = D; x < D + 6; x++) {
+            p.pipes.put(65L << 32 | at(x, D), true);
+            p.cells.put(65L << 32 | at(x, D), true);
+        }
+        p.pipes.put(65L << 32 | at(D, D), false);   // (the first piece lies across)
+        var w = Detour.find(new Hidden(p), N, S, 64);
+        assertEquals(End.HOME, w.end(), w.why());
+        for (int x = D + 1; x < D + 6; x++) assertEquals(65, floor(w, at(x, D)), "on the roof at " + x);
+    }
+
+    /** The stream's own bed only from where the pipe ends. */
+    static class Hidden extends Plain {
+        final Plain p;
+
+        Hidden(Plain p) {
+            this.p = p;
+            System.arraycopy(p.g, 0, g, 0, g.length);
+            cells.putAll(p.cells);
+            pipes.putAll(p.pipes);
+        }
+
+        public boolean goal(int i, int y) { return i % N >= D + 6 && super.goal(i, y); }
+    }
+
+    /** A pipe over a gap holds its water: it doesn't fall out through the pipe's floor. */
+    @Test
+    void aPipeOverAGap() {
+        Plain p = Plain.valley(80);
+        p.set(D, D, 64);
+        for (int x = D + 1; x < N; x++) p.set(x, D, x < D + 4 ? 55 : 63);
+        for (int x = D; x < D + 4; x++) p.pipes.put(65L << 32 | at(x, D), true);
+        var w = Detour.find(new Hidden(p), N, S, 64);
+        assertEquals(End.HOME, w.end(), w.why());
+        for (int x = D; x < D + 4; x++) assertEquals(64, floor(w, at(x, D)), "in the pipe at " + x);
+    }
+
+    /** A full pipe flush in the ground, plugged: shut in, it doesn't leak out through its sides. */
+    @Test
+    void aPluggedPipe() {
+        Plain p = Plain.valley(80);
+        for (int x = D; x < D + 4; x++) {
+            p.cells.put(65L << 32 | at(x, D), true);
+            p.pipes.put(65L << 32 | at(x, D), true);
+            for (int z : new int[]{D - 1, D + 1}) p.set(x, z, 65);
+        }
+        p.set(D + 4, D, 80);
+        p.lake.add(at(D + 2, D + 1));
+        assertEquals(End.NONE, find(p).end());
+    }
+
+    /** A shaft beside the pond leads into a hollow under a cover: once that is full the pond rises on, over the dam. */
+    @Test
+    void aHollowFillsUp() {
+        Plain p = Plain.valley(67);
+        p.set(D - 2, D + 1, 60);
+        p.set(D - 2, D + 2, 60);
+        for (int y = 62; y < 90; y++) p.cell(D - 2, y, D + 2, false);
+        p.cell(D - 2, 64, D + 1, false);
+        for (int y = 66; y < 90; y++) p.cell(D - 2, y, D + 1, false);
+        p.pipes.put(65L << 32 | at(D - 2, D + 1), false);
+        var w = find(p);
+        assertEquals(End.HOME, w.end(), w.why());
+        assertEquals(67, level(w, at(D, D)));
     }
 }

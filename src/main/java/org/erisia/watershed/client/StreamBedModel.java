@@ -269,10 +269,15 @@ public final class StreamBedModel implements DynamicBlockStateModel {
                     } else flat(q, qb, floors[fl], d, fx0, lo, fz0, fx1, y, fz1);   // (a step in the bed)
                 }
             }
-        // the water, where the flow reaches: translucent, so the bed shows through
+        // the water, where the flow reaches: translucent, so the bed shows through (and over the slope of ballast beside it)
+        float[] slope = level.getBlockState(pos.above()).canOcclude() || stream(level.getBlockState(pos.above())) ? null : Slopes.in(level, pos.above(), random);
         for (int px = 0; px < 16; px++)
             for (int pz = 0; pz < 16; pz++) {
                 if (at(wet, px, pz) < 0 || ht[(px + 1) * 18 + pz + 1] >= 16) continue;
+                if (slope != null && Slopes.covers(slope, px, pz)) {
+                    Slopes.water(q, qb, water, slope, px, pz, 1);
+                    continue;
+                }
                 q.reset().setSprite(water, Transparency.TRANSLUCENT).setTintIndex(TINT_WATER).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
                 q.setCubeFace(Direction.UP, px / 16f, WATER, pz / 16f, (px + 1) / 16f, WATER, (pz + 1) / 16f);
                 q.bakeUvsFromPosition();

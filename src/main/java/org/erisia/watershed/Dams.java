@@ -22,6 +22,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -545,7 +546,7 @@ final class Dams {
         int start = land.start();
         if (start < 0) return "No stream above the dam.";
         Detour.Way way = StasisCompat.landRunning(level, pos) ? Detour.find(land, DamLand.SIZE, start, land.bedLevel(start))
-            : new Detour.Way(Detour.End.UNKNOWN, new int[0], Map.of(), Map.of(), Set.of(), "time stands still");
+            : Detour.Way.undecided(Set.of(), "time stands still");
         if (isNew) {
             d = new Dam(data.next++, by, level.getGameTime(), List.copyOf(land.blocks), Detour.End.UNKNOWN,
                 new Cut(land.here, land.cx, land.cz, Optional.empty(), Optional.empty()), Map.of());
@@ -561,8 +562,7 @@ final class Dams {
             watch(d);
             return null;
         }
-        int[] path = way.path();
-        int home = way.end() == Detour.End.HOME ? path[path.length - 1] : -1;
+        int home = way.end() == Detour.End.HOME ? way.path().getLast().column() : -1;
         Cut cut = new Cut(land.here, land.cx, land.cz, home < 0 ? Optional.empty() : Optional.of(land.owner[home]),
             home < 0 ? Optional.empty() : Optional.of(land.pos(home, land.bedLevel(home))));
         Map<BlockPos, Claim> claims = DamWater.lay(land, way, p -> bedWas(level, data, p));
@@ -748,14 +748,14 @@ final class Dams {
             || e.unsure && e.was.bed.flatMap(Bed::host).filter(h -> alike(cur, h)).isPresent();
     }
 
-    /** Did a pond stand there, as far as the ledger knows? (What the journal tells after a crash lacks what we had put.) */
+    /** Did a pond stand there, as far as the ledger knows? */
     private static boolean pooled(Entry e) {
-        return e.put.state.is(Registry.STREAM_POOL.get()) || e.unsure && e.was.state.getFluidState().isEmpty();
+        return e.put.state.is(Registry.STREAM_POOL.get());
     }
 
     /** Water in a pond that isn't our block: from a bucket, kelp, or what a broken block leaves. It is the pond's, and goes with it. */
     private static boolean ponds(BlockState cur, Entry e) {
-        return pooled(e) && !cur.is(Registry.STREAM_POOL.get()) && !cur.getFluidState().isEmpty() && !cur.hasProperty(BlockStateProperties.WATERLOGGED);
+        return pooled(e) && !cur.is(Registry.STREAM_POOL.get()) && cur.getFluidState().is(FluidTags.WATER) && !cur.hasProperty(BlockStateProperties.WATERLOGGED);
     }
 
     private static void write(Data data, Entry e) {
@@ -816,6 +816,8 @@ final class Dams {
         level.setBlock(p, to.state, water ? 3 : 2 | 16);   // (no neighbour updates, as the painter; but water that ran from a bucket dries up)
         if (e != null && pooled(e)) for (BlockPos pad : List.of(p, p.above()))
             if (level.getBlockState(pad).is(Blocks.LILY_PAD) && !level.getBlockState(pad).canSurvive(level, pad)) level.destroyBlock(pad, true);
+        // (a pad that lay on a pond since gone)
+        if (to.state.is(Blocks.LILY_PAD) && !to.state.canSurvive(level, p)) level.destroyBlock(p, true);
         to.bed.ifPresent(b -> {
             b.put(level, p);
             level.sendBlockUpdated(p, to.state, to.state, 2);   // (a bed that was there already: its new line)
@@ -905,7 +907,7 @@ final class Dams {
     private static final class Journal {
         static long id;
         static int written;
-        private record Line(String what, BlockPos pos, Cell was) {
+        private record Line(String what, BlockPos pos, Cell was, boolean pool) {
         }
 
         /** Not written yet. */
@@ -921,12 +923,12 @@ final class Dams {
 
         static void entry(Entry e) {
             gone.remove(e.pos);
-            lines.add(new Line("was", e.pos, e.was));
+            lines.add(new Line("was", e.pos, e.was, pooled(e)));
         }
 
         /** what: gone (as it was again), dam, or open (no dam any more); was, with the cell, is an entry's. */
         static void note(String what, BlockPos p) {
-            lines.add(new Line(what, p, null));
+            lines.add(new Line(what, p, null, false));
         }
 
         private static RegistryOps<JsonElement> ops;
@@ -973,7 +975,10 @@ final class Dams {
             if (o.has("was")) {
                 BlockPos p = BlockPos.of(o.get("was").getAsLong());
                 Cell was = Cell.CODEC.parse(ops, o.get("cell")).getOrThrow();
-                data.ledger.put(p, new Entry(p, was, was, true));
+                // (the world may be from before the last line: water, if any line said so)
+                Entry e = data.ledger.get(p);
+                boolean pool = o.has("pool") || e != null && pooled(e);
+                data.ledger.put(p, new Entry(p, was, pool ? new Cell(Registry.STREAM_POOL.get().defaultBlockState(), Optional.empty()) : was, true));
             } else if (o.has("gone")) data.ledger.remove(BlockPos.of(o.get("gone").getAsLong()));
             else if (o.has("dam")) data.lost.add(BlockPos.of(o.get("dam").getAsLong()));
             else if (o.has("open")) {
@@ -998,6 +1003,7 @@ final class Dams {
                 JsonObject o = new JsonObject();
                 o.addProperty(l.what, l.pos.asLong());
                 if (l.was != null) o.add("cell", Cell.CODEC.encodeStart(ops, l.was).getOrThrow());
+                if (l.pool) o.addProperty("pool", true);
                 b.append(o).append('\n');
             }
             try {

@@ -281,7 +281,7 @@ final class DamGameTests {
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
         p.check(p.bedAt(DAM - 2) && p.bedAt(DAM + 12), "the stream runs above and further down");
-        p.check(p.only().claims.values().stream().filter(c -> c.cell().state().is(Registry.STREAM_BED.get())).count() > 4, "a new bed");
+        p.check(p.only().claims.values().stream().filter(c -> c.cell().state().is(Registry.STREAM_BED.get())).count() > 4, "a new fall");
         p.sound(built);
         p.gone(wall);
         p.run();
@@ -406,6 +406,10 @@ final class DamGameTests {
         for (var e : Dams.Data.get(p.level).ledger.values()) if (e.put().state().is(Registry.STREAM_POOL.get()) && e.was().state().isAir()) kelp = e.pos();
         p.check(kelp != BlockPos.ZERO, "a pond");
         p.set(kelp, Blocks.KELP);
+        // lava a player poured in place of a new fall is theirs, crash or not
+        BlockPos fall = BlockPos.ZERO;
+        for (var e : Dams.Data.get(p.level).ledger.values()) if (e.was().state().isAir() && e.put().state().is(Registry.STREAM_FALL.get())) fall = e.pos();
+        p.check(fall != BlockPos.ZERO, "a new fall");
         for (boolean opened : new boolean[]{false, true}) {
             p.level.getDataStorage().set(Dams.Data.TYPE, new Dams.Data());
             Dams.reset();
@@ -414,6 +418,15 @@ final class DamGameTests {
         for (int i = 0; i < 40; i++) Dams.tick(p.level, p.clock++);
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME && Dams.Data.get(p.level).ledger.size() == changed, "the dam is known again: " + p.only().describe());
+        Dams.Cell stream = Dams.Cell.at(p.level, fall);
+        p.level.setBlock(fall, Blocks.LAVA.defaultBlockState(), 2 | 16);
+        p.level.getDataStorage().set(Dams.Data.TYPE, new Dams.Data());
+        Dams.reset();
+        for (int i = 0; i < 40; i++) Dams.tick(p.level, p.clock++);
+        p.run();
+        p.check(p.level.getBlockState(fall).is(Blocks.LAVA), "the lava stays: " + p.why(fall));
+        p.level.setBlock(fall, stream.state(), 2 | 16);
+        stream.bed().orElseThrow().put(p.level, fall);
         p.set(kelp, Blocks.KELP);   // (the repair takes the water out and lays it again, and what grew there with it)
         // opened, and a crash before the chunks are saved again: on disk the water is still there
         Map<BlockPos, Dams.Cell> disk = new HashMap<>();
@@ -422,7 +435,7 @@ final class DamGameTests {
         p.run();
         disk.forEach((b, c) -> {
             p.level.setBlock(b, c.state(), 2 | 16);
-            c.bed().ifPresent(bed -> bed.put(p.level, b));
+            c.bed().ifPresent(w -> w.put(p.level, b));
         });
         p.level.getDataStorage().set(Dams.Data.TYPE, new Dams.Data());
         Dams.reset();
