@@ -13,6 +13,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -811,6 +812,12 @@ final class Dams {
             else if (e.unsure) write(data, new Entry(p, was, to, false));
             return;
         }
+        // (running water comes back after the pond beside it: from that it would fill up and spread)
+        if (to.equals(was) && DamLand.runs(to.state) && Direction.Plane.HORIZONTAL.stream().map(p::relative).anyMatch(n -> level.getBlockState(n).is(Registry.STREAM_POOL.get())
+            && data.ledger.get(n) instanceof Entry o && !DamLand.runs(o.was.state) && !target(data, n, o.was).state.is(Registry.STREAM_POOL.get()))) {
+            later(p);
+            return;
+        }
         boolean water = e != null && ponds(cur, e);
         if (water && to.state.is(Registry.STREAM_POOL.get()) && !cur.is(Blocks.WATER)) return;   // (kelp, for as long as the pond stands)
         boolean keep = DamLand.planted(level::getBlockState, p, cur, data.placed) || (e != null ? !ours(cur, e) && !alike(cur, was.state) : !yields(cur, to.state));
@@ -824,7 +831,9 @@ final class Dams {
         }
         if (to.equals(was)) strike(data, p);
         else write(data, new Entry(p, was, to, false));
-        level.setBlock(p, to.state, water ? 3 : 2 | 16);   // (no neighbour updates, as the painter; but water that ran from a bucket dries up)
+        // (no neighbour updates, as the painter; but water that ran from a bucket or beside a pond dries up)
+        boolean told = water || cur.is(Registry.STREAM_POOL.get()) && Direction.Plane.HORIZONTAL.stream().anyMatch(d -> DamLand.runs(level.getBlockState(p.relative(d))));
+        level.setBlock(p, to.state, told ? 3 : 2 | 16);
         if (e != null && pooled(e)) for (BlockPos pad : List.of(p, p.above()))
             if (level.getBlockState(pad).is(Blocks.LILY_PAD) && !level.getBlockState(pad).canSurvive(level, pad)) level.destroyBlock(pad, true);
         // (a pad that lay on a pond since gone)

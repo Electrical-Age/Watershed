@@ -184,7 +184,7 @@ final class DamWater {
             // (under a pipe over a gap: it has no floor of its own; Dams.made: it drops nothing)
             set(b, Registry.STREAM_BED.get().defaultBlockState(), new Dams.Bed(Optional.of(Blocks.GRAVEL.defaultBlockState()), pieces, 1));
         } else film = true;
-        if (film && !falls && land.open(i, y + 1) && !land.state(i, y + 1).is(Registry.LETS_THROUGH)) {
+        if (film && !falls && land.open(i, y + 1) && !DamLand.runs(land.state(i, y + 1)) && !land.state(i, y + 1).is(Registry.LETS_THROUGH)) {
             set(b.above(), pool(StreamPoolBlock.Part.FILM), null);
             clear(i, y + 2);
         }

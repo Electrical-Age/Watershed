@@ -105,6 +105,9 @@ final class DamGameTests {
         final boolean flat;
         final Map<BlockPos, Dams.Cell> before = new HashMap<>();
         long clock = 20;
+        /** Looked at in every tick of a run. */
+        Consumer<BlockPos> watch = at -> { };
+        BlockPos watched;
 
         Plot(GameTestHelper t, int n, int width, boolean flat) {
             this.t = t;
@@ -211,10 +214,15 @@ final class DamGameTests {
             return Dams.place(level, at(x, bed(x) + 1, MID), "test");
         }
 
+        private void tick() {
+            Dams.tick(level, clock++);
+            watch.accept(watched);
+        }
+
         void run() {
             long until = clock + 20000;
-            do Dams.tick(level, clock++); while (clock < until && (clock % 20 != 1 || !Dams.settled()));
-            for (int i = 0; i < 60 || !Dams.settled() && clock < until; i++) Dams.tick(level, clock++);
+            do tick(); while (clock < until && (clock % 20 != 1 || !Dams.settled()));
+            for (int i = 0; i < 60 || !Dams.settled() && clock < until; i++) tick();
             check(clock < until, "the water comes to rest");
         }
 
@@ -498,6 +506,11 @@ final class DamGameTests {
         var wall = p.wall(DAM, 4, 1, Blocks.STONE_BRICKS);
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
+        p.watch = at -> {
+            for (var d : List.of(net.minecraft.core.Direction.EAST, net.minecraft.core.Direction.WEST))
+                if (p.level.getBlockState(at.relative(d)).is(Registry.STREAM_POOL.get())) p.check(!DamLand.runs(p.level.getBlockState(at)), "it runs again beside the pond");
+        };
+        p.watched = p.at(DAM - 3, p.bed(DAM) + 1, MID + 3);
         p.check(p.state(DAM - 3, p.bed(DAM) + 1, MID + 3).is(Registry.STREAM_POOL.get()), "the pond where it ran");
         p.gone(wall);
         p.run();

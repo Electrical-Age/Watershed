@@ -47,8 +47,8 @@ public final class DamLand implements Detour.Land {
     private static final int UNREAD = NO_BED + 1;
     /** How far along the stream and across it blocks still belong to one dam. */
     private static final int REACH = 16;
-    /** How many times larger than a shut-in pocket the rest of the stream is. */
-    private static final int POCKET = 4;
+    /** How many times larger than a shut-in pocket the rest of the stream is at least. */
+    private static final int POCKET = 2;
     /** Water cells in the 5 x 5 round a column that make it a lake, a river or the sea, not somebody's bucket. */
     private static final int OPEN_WATER = 12;
 
@@ -276,6 +276,7 @@ public final class DamLand implements Detour.Land {
     int start() {
         int[] part = new int[owner.length];
         List<Integer> sizes = new ArrayList<>(List.of(0));
+        Set<Integer> shut = new HashSet<>();   // (the parts below such a lid)
         int most = 0;
         for (int i = 0; i < owner.length; i++) {
             if (owner[i] == null || part[i] != 0 || !above(i)) continue;
@@ -289,7 +290,9 @@ public final class DamLand implements Detour.Land {
                     int n = c + d.getStepZ() * SIZE + d.getStepX();
                     if (n < 0 || n >= owner.length || owner[n] == null || Math.abs(n % SIZE - c % SIZE) > 1) continue;
                     if (chunk(n) == null) size += SIZE;   // (it goes on there)
-                    else if (part[n] == 0 && above(n) && !lid(c, n)) {
+                    else if (bedLevel(n) != NO_BED && lid(c, n)) {
+                        if (bedLevel(c) < bedLevel(n)) shut.add(id);
+                    } else if (part[n] == 0 && above(n)) {
                         part[n] = id;
                         q.add(n);
                     }
@@ -300,7 +303,7 @@ public final class DamLand implements Detour.Land {
         }
         int start = -1;
         for (int i = 0; i < owner.length; i++)
-            if (part[i] != 0 && sizes.get(part[i]) * POCKET >= most && (start < 0 || away(i) < away(start))) start = i;
+            if (part[i] != 0 && !(shut.contains(part[i]) && sizes.get(part[i]) * POCKET < most) && (start < 0 || away(i) < away(start))) start = i;
         return start;
     }
 
