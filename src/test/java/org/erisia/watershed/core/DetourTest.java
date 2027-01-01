@@ -110,6 +110,19 @@ class DetourTest {
         assertEquals(65, w.floor().get(at(D, D + 3)));
     }
 
+    /** The nearest lower ground is a hillside that leads away for good; its own bed is a few steps further. */
+    @Test
+    void ratherHomeThanAwayDownAHillside() {
+        Plain p = Plain.valley(80);
+        for (int x = 0; x < N; x++) {
+            if (x > D) p.set(x, D, 64);
+            for (int z = D + 1; z < N; z++) p.set(x, z, x == D && z != D + 2 ? 80 : Math.min(64, 64 + D + 3 - z));
+        }
+        var w = find(p);
+        assertEquals(End.HOME, w.end(), w.why());
+        assertTrue(w.path().length < 10, "straight home: " + w.path().length);
+    }
+
     @Test
     void underABridge() {
         Plain p = Plain.valley(64);

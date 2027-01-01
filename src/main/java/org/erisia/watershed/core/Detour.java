@@ -80,14 +80,22 @@ public final class Detour {
     private Map<Integer, Integer> closed = Map.of();
     private final Set<Integer> seen = new HashSet<>();
 
-    private Detour(Land land, int size) {
+    /** Is an end at the water's level, this much further than the nearest lower column, taken before that? */
+    private final double prefer;
+    private static final double AROUND = 24;
+
+    private Detour(Land land, int size, double prefer) {
         this.land = land;
         this.size = size;
+        this.prefer = prefer;
     }
 
-    /** The way from column start, whose floor is at y. */
+    /** The way from column start, whose floor is at y. (The nearest lower ground can lead away down a hillside: then its own bed close by is tried first.) */
     public static Way find(Land land, int size, int start, int y) {
-        return new Detour(land, size).run(start, y);
+        Way way = new Detour(land, size, 0).run(start, y);
+        if (way.end != End.NONE) return way;
+        Way home = new Detour(land, size, AROUND).run(start, y);
+        return home.end == End.HOME || home.end == End.OTHER ? home : way;
     }
 
     private Way run(int start, int y) {
@@ -101,20 +109,32 @@ public final class Detour {
             dist.put(at, 0.0);
             floors.put(at, floor.get(at));
             q.add(new double[]{0, at});
-            int hit = -1, looked = 0;
+            int hit = -1, lower = -1, looked = 0;
             int shut = -1, frail = -1;
             while (!q.isEmpty()) {
                 double[] top = q.poll();
                 int i = (int) top[1], f = floors.get(i);
                 if (top[0] > dist.get(i)) continue;
-                if (i != at && (end(i, f) != null || pond.getOrDefault(i, f) < level)) {
+                if (lower >= 0 && top[0] > dist.get(lower) + prefer) break;
+                if (i != at && end(i, f) != null) {
                     hit = i;
                     break;
                 }
-                if (++looked > MAX_LOOKED || ++lookedAll > MAX_LOOKED_ALL) return none("flat land all round");
+                if (i != at && pond.getOrDefault(i, f) < level) {
+                    if (lower < 0) lower = i;
+                    if (prefer == 0) break;
+                    continue;
+                }
+                if (++looked > MAX_LOOKED || ++lookedAll > MAX_LOOKED_ALL) {
+                    if (lower >= 0) break;
+                    return none("flat land all round");
+                }
                 seen.add(i);
                 int x = i % size, z = i / size;
-                if (x == 0 || z == 0 || x == size - 1 || z == size - 1) return none("too far");
+                if (x == 0 || z == 0 || x == size - 1 || z == size - 1) {
+                    if (lower >= 0) break;
+                    return none("too far");
+                }
                 for (int n : new int[]{i + 1, i - 1, i + size, i - size}) {
                     if (!land.known(n)) return new Way(End.UNKNOWN, new int[0], Map.of(), Map.of(), seen, "land that isn't there");
                     if (f < level && land.frail(n, level)) frail = n;
@@ -135,6 +155,7 @@ public final class Detour {
                     }
                 }
             }
+            if (hit < 0) hit = lower;
             if (hit < 0) {
                 if (shut >= 0) return none("a structure at ", shut);
                 if (frail >= 0) return none("something water would wash away at ", frail);
