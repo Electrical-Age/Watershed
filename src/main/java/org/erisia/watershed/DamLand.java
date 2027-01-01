@@ -47,6 +47,8 @@ public final class DamLand implements Detour.Land {
     private static final int UNREAD = NO_BED + 1;
     /** How far along the stream and across it blocks still belong to one dam. */
     private static final int REACH = 16;
+    /** How many times larger than a shut-in pocket the rest of the stream is. */
+    private static final int POCKET = 4;
     /** Water cells in the 5 x 5 round a column that make it a lake, a river or the sea, not somebody's bucket. */
     private static final int OPEN_WATER = 12;
 
@@ -267,33 +269,45 @@ public final class DamLand implements Detour.Land {
         return false;
     }
 
-    /** The column of the stream just above the dam, or -1. */
+    /**
+     * The column of the stream just above the dam, or -1. Not one that its water no longer gets to: a fall with the dam built over it,
+     * but not in it, is a pocket of its own, much smaller than the stream.
+     */
     int start() {
-        Set<Integer> lidded = new HashSet<>();
-        while (true) {
-            int start = -1;
-            for (int i = 0; i < owner.length; i++) if (owner[i] != null && above(i) && !lidded.contains(i) && (start < 0 || away(i) < away(start))) start = i;
-            if (start < 0 || !lidded.addAll(lidded(start))) return start;
+        int[] part = new int[owner.length];
+        List<Integer> sizes = new ArrayList<>(List.of(0));
+        int most = 0;
+        for (int i = 0; i < owner.length; i++) {
+            if (owner[i] == null || part[i] != 0 || !above(i)) continue;
+            int id = sizes.size(), size = 0;
+            ArrayDeque<Integer> q = new ArrayDeque<>(List.of(i));
+            part[i] = id;
+            while (!q.isEmpty()) {
+                int c = q.poll();
+                size++;
+                for (Direction d : Direction.Plane.HORIZONTAL) {
+                    int n = c + d.getStepZ() * SIZE + d.getStepX();
+                    if (n < 0 || n >= owner.length || owner[n] == null || Math.abs(n % SIZE - c % SIZE) > 1) continue;
+                    if (chunk(n) == null) size += SIZE;   // (it goes on there)
+                    else if (part[n] == 0 && above(n) && !lid(c, n)) {
+                        part[n] = id;
+                        q.add(n);
+                    }
+                }
+            }
+            sizes.add(size);
+            most = Math.max(most, size);
         }
+        int start = -1;
+        for (int i = 0; i < owner.length; i++)
+            if (part[i] != 0 && sizes.get(part[i]) * POCKET >= most && (start < 0 || away(i) < away(start))) start = i;
+        return start;
     }
 
-    /** The stream's columns that water from further up no longer gets to, if i is one: a fall with something built over it, which the
-     *  dam left standing. Else none. */
-    private Set<Integer> lidded(int i) {
-        ArrayDeque<Integer> q = new ArrayDeque<>(List.of(i));
-        Set<Integer> seen = new HashSet<>(Set.of(i));
-        boolean lid = false;
-        while (!q.isEmpty()) {
-            int c = q.poll();
-            if (away(c) > away(i) + REACH) return Set.of();
-            for (int n : new int[]{c + 1, c - 1, c + SIZE, c - SIZE}) {
-                if (!above(n)) continue;
-                int y = bedLevel(n) + 1;
-                if (y > bedLevel(c) + 1 && !open(c, y) && (placed.contains(pos(c, y)) || !natural(state(c, y)))) lid = true;
-                else if (seen.add(n)) q.add(n);
-            }
-        }
-        return lid ? seen : Set.of();
+    /** Did somebody build over the fall between two columns of the stream, so that no water gets down it? */
+    private boolean lid(int a, int b) {
+        int low = bedLevel(a) < bedLevel(b) ? a : b, y = Math.max(bedLevel(a), bedLevel(b)) + 1;
+        return y > bedLevel(low) + 1 && !open(low, y) && (placed.contains(pos(low, y)) || !natural(state(low, y)));
     }
 
     // --- Detour.Land ---------------------------------------------------------------------------------------------------

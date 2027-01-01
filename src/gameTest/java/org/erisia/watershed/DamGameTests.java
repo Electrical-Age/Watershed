@@ -59,7 +59,8 @@ final class DamGameTests {
         TESTS.put("wide", DamGameTests::wide);
         TESTS.put("unpainted_land_waits", DamGameTests::unpaintedLandWaits);
         TESTS.put("turned_off", DamGameTests::turnedOff);
-        TESTS.put("over_a_fall", DamGameTests::overAFall);
+        TESTS.put("over_a_fall", p -> overAFall(p, false));
+        TESTS.put("over_a_fall_and_its_lip", p -> overAFall(p, true));
         TESTS.put("a_trickle_into_a_pond", DamGameTests::aTrickleIntoAPond);
     }
 
@@ -461,14 +462,15 @@ final class DamGameTests {
     }
 
     /** An embankment built over a fall without filling it: the stream is held back above the fall, not in what is shut in there. */
-    private static void overAFall(Plot p) {
+    private static void overAFall(Plot p, boolean lip) {   // (lip: over the bed above it too, and a part of the fall filled)
         int x = 64, top = p.bed(x) + 2;
         List<BlockPos> wall = new ArrayList<>();
-        for (int dx = 0; dx <= 2; dx++)
+        for (int dx = lip ? -1 : 0; dx <= 2; dx++)
             for (int z = MID - 4; z <= MID + 4; z++)
                 for (int y = p.bed(x) + 1; y <= top; y++) {
                     BlockPos b = p.at(x + dx, y, z);
-                    if (p.level.getBlockState(b).is(Registry.STREAM_FALL.get())) continue;
+                    BlockState there = p.level.getBlockState(b);
+                    if (there.is(Registry.STREAM_FALL.get()) && !(lip && z < MID) || dx < 0 && y <= p.bed(x - 1)) continue;
                     p.place(b, Blocks.STONE_BRICKS);
                     wall.add(b);
                 }
@@ -476,7 +478,7 @@ final class DamGameTests {
         var built = p.now(wall);
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
-        p.check(p.state(x - 1, top, MID).is(Registry.STREAM_POOL.get()), "a pond to the brim: " + p.only().describe());
+        p.check(p.state(x - (lip ? 2 : 1), top, MID).is(Registry.STREAM_POOL.get()), "a pond to the brim: " + p.only().describe());
         p.sound(built);
         p.restart();
         p.gone(wall);
