@@ -392,12 +392,21 @@ final class DamGameTests {
 
     /** The world is saved with the water in it, the dams aren't: what the journal is for. */
     private static void aCrash(Plot p) {
+        // an older dam that is opened again: the journal's later lines count
+        var old = p.wall(DAM, 4, 2, Blocks.STONE_BRICKS);
+        p.run();
+        p.gone(old);
+        p.run();
         var wall = p.wall(DAM, 4, 2, Blocks.STONE_BRICKS);
         p.run();
         int changed = Dams.Data.get(p.level).ledger.size();
         p.check(changed > 50, "the water is there");
-        p.level.getDataStorage().set(Dams.Data.TYPE, new Dams.Data());
-        Dams.reset();
+        for (boolean opened : new boolean[]{false, true}) {
+            p.level.getDataStorage().set(Dams.Data.TYPE, new Dams.Data());
+            Dams.reset();
+            if (!opened) for (int i = 0; i < 30; i++) Dams.tick(p.level, p.clock++);   // (and again in the middle of the repair)
+        }
+        for (int i = 0; i < 40; i++) Dams.tick(p.level, p.clock++);
         p.run();
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME && Dams.Data.get(p.level).ledger.size() == changed, "the dam is known again: " + p.only().describe());
         p.gone(wall);

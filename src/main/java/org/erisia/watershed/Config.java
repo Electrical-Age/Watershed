@@ -23,8 +23,8 @@ final class Config {
             .defineInRange("minSpring", 32, 0, 1024);
         b.pop();
         b.comment("Streams in the world").push("streams");
-        DAMS = b.comment("Blocks placed across a stream's whole width dam it: the water backs up into a pond, runs off at the lowest",
-                "way out, and the bed it no longer uses dries up. Turned off, every dammed stream goes back to its bed.")
+        DAMS = b.comment("Blocks placed across a stream's full width dam it: water backs up into a pond, leaves at the lowest way out,",
+                "and any bed it no longer reaches dries up. When false, dammed streams return to their original beds (placed blocks stay).")
             .define("dams", true);
         b.pop();
         SPEC = b.build();

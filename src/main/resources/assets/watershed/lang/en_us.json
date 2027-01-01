@@ -3,6 +3,6 @@
   "watershed.subtitle.wind": "Wind blows",
   "watershed.subtitle.rain_roof": "Rain drums on the roof",
   "watershed.subtitle.sand": "Sand hisses",
-  "block.watershed.stream_pool": "Stream Pool",
-  "message.watershed.dam.none": "The water has no way past here. It backs up, and the stream below runs dry."
+  "block.watershed.stream_pool": "Stream Water",
+  "message.watershed.dam.none": "The water has no way past; the stream below runs dry."
 }
