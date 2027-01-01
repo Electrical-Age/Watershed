@@ -316,6 +316,18 @@ final class DamGameTests {
             }
         p.check(p.only().end == org.erisia.watershed.core.Detour.End.HOME, p.only().describe());
         p.sound(built);
+        // (higher in the stream, so the water runs over the wall beside it)
+        List<BlockPos> more = new ArrayList<>();
+        for (int dx = 0; dx < 2; dx++) for (int z = MID - 2; z <= MID + 2; z++) {
+            BlockPos b = p.at(DAM + dx, p.bed(DAM) + 2, z);
+            p.place(b, Blocks.DIRT);
+            built.put(b, p.level.getBlockState(b));
+            more.add(b);
+        }
+        p.run();
+        p.sound(built);
+        p.check(p.only().claims.keySet().stream().anyMatch(c -> c.getX() == p.x0 + DAM && Math.abs(c.getZ() - p.z0 - MID) > 2), "over the wall's low part");
+        p.gone(more);
         for (int i = 0; i < second.size(); i++) {
             p.gone(List.of(first.get(i)));
             p.run();
@@ -329,26 +341,38 @@ final class DamGameTests {
         p.asBefore("the dam gone");
     }
 
-    /** An embankment across a stretch another dam dried dries nothing itself: the water is back further down. */
+    /** A railway across a stretch another dam dried, with no way past it, dries nothing itself: the water is back further down. */
     private static void aDamInADryStretch(Plot p) {
-        var side = new ArrayList<BlockPos>();
-        for (int x = DAM - 1; x <= DAM + 20; x++) for (int z : new int[]{MID - 2, MID + 2}) for (int y = p.bed(x) + 1; y <= p.bed(DAM) + 3; y++) {   // (a channel round)
-            p.place(p.at(x, y, z), Blocks.STONE_BRICKS);
-            side.add(p.at(x, y, z));
-        }
-        var first = p.wall(DAM, 1, 2, Blocks.STONE_BRICKS);
+        // the old bed between walls with rails on them, from the first dam on; the water runs beside them
+        var walls = new ArrayList<BlockPos>();
+        Consumer<BlockPos> railed = b -> {
+            for (int y = 0; y < 3; y++) {
+                p.place(b.above(y), Blocks.STONE_BRICKS);
+                walls.add(b.above(y));
+            }
+            p.level.setBlock(b.above(3), Blocks.RAIL.defaultBlockState(), 2 | 16);
+            walls.add(b.above(3));
+        };
+        for (int x = DAM + 1; x <= DAM + 7; x++) for (int z : new int[]{MID - 2, MID + 2}) railed.accept(p.at(x, p.bed(DAM) + 1, z));
+        for (int z = MID - 2; z <= MID + 2; z++) railed.accept(p.at(DAM, p.bed(DAM) + 1, z));
         p.run();
         int home = p.only().cut.home().orElseThrow().getX() - p.x0;
-        p.check(home > DAM + 16, "back in its bed at " + home);
-        var second = p.wall(DAM + 8, 1, 2, Blocks.STONE_BRICKS);
+        p.check(home > DAM + 7, "back in its bed at " + home);
+        var second = new ArrayList<BlockPos>();
+        for (int z = MID - 1; z <= MID + 1; z++) for (int y = 1; y <= 3; y++) {
+            p.place(p.at(DAM + 6, p.bed(DAM) + y, z), Blocks.STONE_BRICKS);
+            second.add(p.at(DAM + 6, p.bed(DAM) + y, z));
+        }
+        for (int z = MID - 1; z <= MID + 1; z++) {
+            p.level.setBlock(p.at(DAM + 6, p.bed(DAM) + 4, z), Blocks.RAIL.defaultBlockState(), 2 | 16);
+            second.add(p.at(DAM + 6, p.bed(DAM) + 4, z));
+        }
         p.run();
-        p.check(Dams.Data.get(p.level).dams.size() == 2, "two dams");
+        var dams = Dams.Data.get(p.level).dams;
+        p.check(dams.size() == 2 && dams.getLast().end == org.erisia.watershed.core.Detour.End.NONE && !dams.getLast().fed, "the second holds nothing: " + dams.getLast().describe());
         for (int x = home + 1; x < PLOT - 10; x++) p.check(p.bedAt(x), "runs on at " + x);
-        p.gone(first);
-        p.run();
-        p.check(p.only().fed && p.bedAt(DAM + 2), "the water is back at the second");
         p.gone(second);
-        p.gone(side);
+        p.gone(walls);
         p.run();
         p.asBefore("both gone");
     }
