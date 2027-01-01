@@ -5,6 +5,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.SugarCaneBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import org.erisia.watershed.core.Detour;
@@ -49,12 +50,13 @@ final class DamWater {
         claims.put(p, new Dams.Claim(step, new Dams.Cell(s, Optional.ofNullable(bed))));
     }
 
-    /** The plant at y goes, both halves. */
+    /** The plant at y goes, both halves, and all of a reed from there up. */
     private void clear(int i, int y) {
         BlockState s = land.state(i, y);
         if (s.isAir() || !DamLand.open(s) || s.is(Dams.LETS_THROUGH) || s.is(Registry.STREAM_FALL.get()) || claims.containsKey(land.pos(i, y))) return;
         set(land.pos(i, y), Blocks.AIR.defaultBlockState(), null);
         if (s.getBlock() instanceof DoublePlantBlock) clear(i, s.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.LOWER ? y + 1 : y - 1);
+        if (s.getBlock() instanceof SugarCaneBlock && land.state(i, y + 1).is(s.getBlock())) clear(i, y + 1);
     }
 
     private void pond() {

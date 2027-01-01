@@ -121,6 +121,9 @@ class DetourTest {
         var w = find(p);
         assertEquals(End.HOME, w.end(), w.why());
         assertTrue(w.path().length < 10, "straight home: " + w.path().length);
+        assertTrue(w.seen().stream().anyMatch(i -> i / N > D + 20), "the hillside counts too");
+        p.unknown.add(at(D + 1, D + 1));
+        assertEquals(End.UNKNOWN, find(p).end(), "not decided without the land on the way home");
     }
 
     @Test

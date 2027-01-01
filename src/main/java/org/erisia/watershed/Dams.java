@@ -518,6 +518,8 @@ final class Dams {
     private static String plan(ServerLevel level, Data data, Dam d, BlockPos pos, String by, ServerPlayer player) {
         long t0 = System.nanoTime();
         Set<BlockPos> natural = new HashSet<>();
+        // (what a piston, an explosion or a dug out floor took away is nobody's any more)
+        if (data.placed.removeIf(p -> !data.ledger.containsKey(p) && Watershed.loaded(level, p) && !DamLand.told(level.getBlockState(p)))) data.setDirty();
         for (BlockPos p : data.placed)
             if (Math.abs(p.getX() - pos.getX()) < DamLand.HALF && Math.abs(p.getZ() - pos.getZ()) < DamLand.HALF) natural.add(p);
         DamLand land = new DamLand(level, pos, (p, s) -> was(data, p, s), natural);
@@ -784,7 +786,7 @@ final class Dams {
             else if (e.unsure) write(data, new Entry(p, was, to, false));
             return;
         }
-        boolean keep = DamLand.wild(cur) && data.placed.contains(p) || (e != null ? !ours(cur, e) && !alike(cur, was.state) : !yields(cur, to.state));
+        boolean keep = DamLand.planted(level::getBlockState, p, cur, data.placed) || (e != null ? !ours(cur, e) && !alike(cur, was.state) : !yields(cur, to.state));
         if (keep) {
             // (a fall waits under the block that replaced it)
             if (to.equals(was) && !was.state.is(Registry.STREAM_FALL.get())) strike(data, p);

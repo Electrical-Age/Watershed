@@ -10,6 +10,7 @@ import net.minecraft.world.level.block.AttachedStemBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.NetherWartBlock;
 import net.minecraft.world.level.block.PitcherCropBlock;
 import net.minecraft.world.level.block.StemBlock;
@@ -292,7 +293,7 @@ final class DamLand implements Detour.Land {
         int at = y < cellY || y >= cellY + CELLS_HIGH ? -1 : (y - cellY) * SIZE * SIZE + i;
         if (at >= 0 && cells[at] != 0) return cells[at];
         BlockState s = state(i, y);
-        byte c = open(s) && !(wild(s) && placed.contains(pos(i, y))) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
+        byte c = open(s) && !(planted(b -> state(i, b.getY()), pos(i, y), s, placed)) ? OPEN : !s.getFluidState().isEmpty() ? OTHER : s.getCollisionShape(level, pos(i, y)).isEmpty() ? FRAIL : FULL;
         if (at >= 0) cells[at] = c;
         return c;
     }
@@ -340,6 +341,16 @@ final class DamLand implements Detour.Land {
 
     static boolean natural(BlockState s) {
         return Watershed.naturalBlock(s) || earth(s);
+    }
+
+    /** Was somebody seen planting it, or what it grew from? */
+    static boolean planted(Function<BlockPos, BlockState> at, BlockPos p, BlockState s, Set<BlockPos> placed) {
+        if (!wild(s)) return false;
+        for (BlockPos b = p; at.apply(b).is(s.getBlock()); b = b.below()) {
+            if (placed.contains(b)) return true;
+            if (!(s.getBlock() instanceof SugarCaneBlock || s.getBlock() instanceof DoublePlantBlock)) break;
+        }
+        return false;
     }
 
     /** What could be the land's own, so that it has to be remembered when somebody puts it there. */

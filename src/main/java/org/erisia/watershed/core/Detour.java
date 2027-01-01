@@ -95,7 +95,10 @@ public final class Detour {
         Way way = new Detour(land, size, 0).run(start, y);
         if (way.end != End.NONE) return way;
         Way home = new Detour(land, size, AROUND).run(start, y);
-        return home.end == End.HOME || home.end == End.OTHER ? home : way;
+        if (home.end == End.NONE) home = way;
+        Set<Integer> both = new HashSet<>(way.seen);
+        both.addAll(home.seen);
+        return new Way(home.end, home.path, home.pond, home.floor, both, home.why);
     }
 
     private Way run(int start, int y) {
