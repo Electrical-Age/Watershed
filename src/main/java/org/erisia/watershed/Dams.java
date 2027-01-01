@@ -30,6 +30,7 @@ import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.neoforged.neoforge.common.NeoForge;
@@ -319,6 +320,9 @@ final class Dams {
         if (!touched(in, p) || !Config.DAMS.get()) return;
         Data data = Data.get((ServerLevel) in);
         data.forgotten.remove(p);
+        // (a fence or a slab placed in a pond isn't a spring, which would run on without the dam)
+        BlockState now = in.getBlockState(p);
+        if (replaced.is(Registry.STREAM_POOL.get()) && now.getOptionalValue(BlockStateProperties.WATERLOGGED).orElse(false)) in.setBlock(p, now.setValue(BlockStateProperties.WATERLOGGED, false), 2 | 16);
         if (DamLand.told(in.getBlockState(p)) && !Watershed.network.segmentsIn(p.getX() >> 4, p.getZ() >> 4).isEmpty()) somebodys(data, p.immutable());
         Shaper.Bed b = Shaper.bedAt(Watershed.network, p.getX(), p.getZ());
         if (b == null || placed.size() >= 256 || p.getY() < b.y() - 1 || p.getY() > b.y() + 48) return;

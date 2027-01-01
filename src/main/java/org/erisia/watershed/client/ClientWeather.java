@@ -23,6 +23,7 @@ public final class ClientWeather {
 
     static void init() {
         WeatherHooks.feedSink = ClientWeather::receive;
+        org.erisia.watershed.StreamBedEntity.wetNow = ClientWeather::wetAt;
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ClientTickEvent.Post.class, e -> {
             tick();
             WindFx.tick();

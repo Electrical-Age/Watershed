@@ -30,6 +30,9 @@ public class StreamBedEntity extends BlockEntity {
     /** Client: the wetness step the model was last built with. */
     public int wetStep = Integer.MIN_VALUE;
 
+    /** Client: the wetness at (x, z) now (ClientWeather). A new bed asks at once: it was drawn brim-full till the next look. */
+    public static java.util.function.DoubleBinaryOperator wetNow = (x, z) -> 1;
+
     public static int wetStep(double w) {
         return (int) Math.round(Math.log(Math.max(0.01, w)) / Math.log(1.25));
     }
@@ -84,6 +87,7 @@ public class StreamBedEntity extends BlockEntity {
         speed = in.getIntOr("speed", 1);
         if (level != null && level.isClientSide()) {
             CLIENT.add(this);
+            if (wetStep == Integer.MIN_VALUE) wetStep = wetStep(wetNow.applyAsDouble(worldPosition.getX() + 0.5, worldPosition.getZ() + 0.5));
             requestModelDataUpdate();
             level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);   // (not immediate: a chunk of beds hitched)
         }

@@ -223,6 +223,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         int bx = pos.getX(), bz = pos.getZ();
         float[] in = bed(pieces, bx, bz, true, null);
         float[] wet = bed(pieces, bx, bz, true, waterScale(pieces, data.get(StreamBedEntity.WET)));
+        for (Direction d : Direction.Plane.HORIZONTAL) if (ends(level, pos, d)) bank(in, wet, d, bx, bz);
         int dmax = maxDepth(pieces);
         // each pixel's height in pixels: 16 outside the bed, else 16 - its depth (1 at the bank .. dmax in the middle)
         int[] ht = new int[18 * 18];
@@ -298,14 +299,33 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             if (!reaches) continue;
             BlockPos n = pos.relative(d);
             BlockState ns = level.getBlockState(n), up = level.getBlockState(n.above());
-            if (stream(ns) || stream(up)) continue;
+            if (stream(ns) || stream(up) || ends(level, pos, d)) continue;
             out[d.get3DDataValue()] = ns.canOcclude();
         }
         return out;
     }
 
     static boolean stream(BlockState s) {
-        return s.is(org.erisia.watershed.Registry.STREAM_BED.get()) || s.is(org.erisia.watershed.Registry.STREAM_FALL.get());
+        return s.is(org.erisia.watershed.Registry.STREAM_BED.get()) || s.is(org.erisia.watershed.Registry.STREAM_FALL.get())
+            || s.is(org.erisia.watershed.Registry.STREAM_POOL.get());
+    }
+
+    /** Does the stream end at side d, at open ground (a bed beyond it that a dam keeps dry)? Under something that stands there it dips underground. */
+    static boolean ends(BlockAndTintGetter level, BlockPos pos, Direction d) {
+        BlockPos n = pos.relative(d);
+        BlockState ns = level.getBlockState(n), up = level.getBlockState(n.above());
+        return !stream(ns) && !stream(up) && ns.canOcclude() && !up.canOcclude() && up.getFluidState().isEmpty();
+    }
+
+    /** A ragged bank a few pixels wide along side d. */
+    static void bank(float[] in, float[] wet, Direction d, int bx, int bz) {
+        for (int px = -1; px <= 16; px++)
+            for (int pz = -1; pz <= 16; pz++) {
+                int off = d == Direction.EAST ? 15 - px : d == Direction.WEST ? px : d == Direction.SOUTH ? 15 - pz : pz, k = (px + 1) * 18 + pz + 1;
+                float f = (off - 1 - Hash.noise(bx * 16 + px, bz * 16 + pz, 4, 61) * 3) / 6;
+                in[k] = f < 0 ? -1 : Math.min(in[k], f);
+                wet[k] = f < 0.3f ? -1 : Math.min(wet[k], f);
+            }
     }
 
     /** A mouth: the block's side plane over a water pixel, from its floor up to top, dark, facing back into the bed. */

@@ -8,11 +8,16 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-/** The water behind a dam in a stream (Dams), and where it runs over something built. Not a fluid: it can't flow, flood or fill a bucket. */
+/**
+ * The water behind a dam in a stream (Dams), and where it runs over something built. A pond is vanilla's still water to
+ * everything that asks (swimming, boats, falls, the picture), but never gets a fluid tick: it can't flow, flood or fill a bucket.
+ */
 public class StreamPoolBlock extends Block {
     /** FULL: water over it. TOP: a pond's surface, a little lower than the block. FILM: thin water over a built floor. */
     public enum Part implements StringRepresentable {
@@ -34,6 +39,11 @@ public class StreamPoolBlock extends Block {
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> b) {
         b.add(PART);
+    }
+
+    @Override
+    protected FluidState getFluidState(BlockState state) {
+        return state.getValue(PART) == Part.FILM ? Fluids.EMPTY.defaultFluidState() : Fluids.WATER.getSource(false);
     }
 
     @Override

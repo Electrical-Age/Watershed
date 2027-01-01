@@ -285,8 +285,12 @@ final class DamLand implements Detour.Land {
         return known[i] == 1;
     }
 
+    /** The land's top, without the dams' ponds (the heightmap counts water). */
     private int top(int i) {
-        return chunk(i).getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x(i) & 15, z(i) & 15);
+        LevelChunk c = chunk(i);
+        int y = c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x(i) & 15, z(i) & 15);
+        while (c.getBlockState(pos(i, y)).is(Registry.STREAM_POOL.get())) y--;
+        return y;
     }
 
     private byte cell(int i, int y) {

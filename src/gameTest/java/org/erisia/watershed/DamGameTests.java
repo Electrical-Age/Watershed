@@ -509,6 +509,14 @@ final class DamGameTests {
         p.run();
         BlockPos pole = p.at(DAM - 3, p.bed(DAM) + 2, MID + 2);
         p.check(p.level.getBlockState(pole).is(Registry.STREAM_POOL.get()), "in the pond: " + p.why(pole) + "; " + p.only().describe());
+        p.check(p.level.getFluidState(pole).is(net.minecraft.tags.FluidTags.WATER), "water to swim in");
+        BlockPos fence = pole.north();
+        BlockState was = p.level.getBlockState(fence);
+        p.check(was.is(Registry.STREAM_POOL.get()), "in the pond too: " + p.why(fence));
+        p.level.setBlock(fence, Blocks.OAK_FENCE.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true), 2 | 16);
+        Dams.note(p.level, fence, was, null);
+        p.check(p.level.getBlockState(fence).is(Blocks.OAK_FENCE) && p.level.getFluidState(fence).isEmpty(), "a fence in a pond is no spring");
+        p.set(fence, Blocks.AIR);
         p.set(pole, Blocks.OAK_PLANKS);
         for (int i = 0; i < 300; i++) Dams.tick(p.level, p.clock++);
         p.run();
