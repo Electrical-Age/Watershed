@@ -102,6 +102,7 @@ final class DamWater {
             if (way.pond().containsKey(i) && lv > way.floor().get(i)) continue;
             Direction in = k == 0 ? null : side(i, path[k - 1]);
             column(i, lv, before, in, line, width, laid);
+            if (land.state(i, lv + 1).is(Dams.LETS_THROUGH)) continue;   // (in a pipe)
             // and as wide as the stream, where the ground beside it is as high
             for (int dx = -reach; dx <= reach; dx++)
                 for (int dz = -reach; dz <= reach; dz++) {

@@ -18,6 +18,8 @@ class DetourTest {
         final int[] g = new int[N * N];
         final Map<Long, Boolean> cells = new HashMap<>();
         final Set<Integer> unknown = new HashSet<>(), village = new HashSet<>(), lake = new HashSet<>();
+        /** Pipes: along x or not. */
+        final Map<Long, Boolean> pipes = new HashMap<>();
         final Map<Integer, Integer> rails = new HashMap<>();
 
         Plain() {
@@ -52,6 +54,8 @@ class DetourTest {
             for (int y = y0; y <= y1; y++) if (open(i, y)) return false;
             return true;
         }
+
+        public boolean wall(int i, int y, boolean x) { return pipes.containsKey((long) y << 32 | i) && pipes.get((long) y << 32 | i) != x; }
 
         public boolean shut(int i) { return village.contains(i); }
 
@@ -108,6 +112,20 @@ class DetourTest {
         assertEquals(End.HOME, w.end());
         assertTrue(w.pond().values().stream().allMatch(l -> l == 65 || l == 66), w.pond().toString());
         assertEquals(65, w.floor().get(at(D, D + 3)));
+    }
+
+    /** A pipe three blocks longer than the dam is thick: the water leaves it at its end. */
+    @Test
+    void outAtThePipesEnd() {
+        Plain p = Plain.valley(80);
+        for (int x = 0; x < N; x++) for (int z = D + 1; z < D + 8; z++) p.set(x, z, x == D && z != D + 2 ? 80 : 64);
+        for (int x = D + 1; x < N; x++) p.set(x, D, 64);
+        for (int x = D; x <= D + 3; x++) p.pipes.put(65L << 32 | at(x, D + 2), true);
+        var w = find(p);
+        assertEquals(End.HOME, w.end(), w.why());
+        assertTrue(java.util.Arrays.stream(w.path()).anyMatch(i -> i == at(D + 4, D + 2)), "past the pipe's end");
+        for (int x = D; x <= D + 3; x++) p.pipes.put(65L << 32 | at(x, D + 2), false);
+        assertEquals(End.NONE, find(p).end(), "not in through its side");
     }
 
     /** The nearest lower ground is a hillside that leads away for good; its own bed is a few steps further. */

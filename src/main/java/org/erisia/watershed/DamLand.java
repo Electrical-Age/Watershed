@@ -17,6 +17,7 @@ import net.minecraft.world.level.block.StemBlock;
 import net.minecraft.world.level.block.SugarCaneBlock;
 import net.minecraft.world.level.block.VegetationBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -328,6 +329,13 @@ final class DamLand implements Detour.Land {
     @Override
     public boolean frail(int i, int y) {
         return cell(i, y) == FRAIL;
+    }
+
+    @Override
+    public boolean wall(int i, int y, boolean x) {
+        if (!open(i, y)) return false;
+        BlockState s = state(i, y);
+        return s.is(Dams.LETS_THROUGH) && s.hasProperty(BlockStateProperties.HORIZONTAL_AXIS) && (s.getValue(BlockStateProperties.HORIZONTAL_AXIS) == Direction.Axis.X) != x;
     }
 
     @Override

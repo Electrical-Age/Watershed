@@ -318,7 +318,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         int at = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0;
         for (int i = 0; i + 4 < p.length; i += 5) {
             float o1 = p[i + (x ? 0 : 1)] - at, o2 = p[i + (x ? 2 : 3)] - at, a1 = p[i + (x ? 1 : 0)], a2 = p[i + (x ? 3 : 2)];
-            if (o1 * o2 > 0 || o1 == o2) continue;
+            if (o1 * o2 >= 0 || Math.min(Math.abs(o1), Math.abs(o2)) < 0.02f) continue;   // (a new bed's line may end on the side, where it meets the old one)
             float along = a1 + (a2 - a1) * o1 / (o1 - o2);
             if (along > 0.06f && along < 0.94f) return true;
         }

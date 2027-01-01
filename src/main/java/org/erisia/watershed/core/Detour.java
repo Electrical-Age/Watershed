@@ -33,6 +33,11 @@ public final class Detour {
         /** Something water would wash away (rails, a torch, a field): a pond stops below it. */
         boolean frail(int i, int y);
 
+        /** Is the cell a pipe with a wall across the way (x: going along x)? */
+        default boolean wall(int i, int y, boolean x) {
+            return false;
+        }
+
         /** Are the blocks y0 to y1, both included, solid (what a fall runs down)? */
         boolean solid(int i, int y0, int y1);
 
@@ -142,7 +147,7 @@ public final class Detour {
                     if (!land.known(n)) return new Way(End.UNKNOWN, new int[0], Map.of(), Map.of(), seen, "land that isn't there");
                     if (f < level && land.frail(n, level)) frail = n;
                     int fn = enter(n, level, Math.min(level, f + 1));
-                    if (fn == SHUT) continue;
+                    if (fn == SHUT || !through(i, f, n, fn, level)) continue;
                     if (land.shut(n)) {   // (over its ground the water could only stand, and then run in)
                         if (fn < level) shut = n;
                         continue;
@@ -188,6 +193,17 @@ public final class Detour {
             at = hit;
             level = pond.getOrDefault(hit, floor.get(hit));
         }
+    }
+
+    /** Can water get from column i, floor at f, into n, floor at fn, without going through a pipe's side? */
+    private boolean through(int i, int f, int n, int fn, int level) {
+        boolean x = Math.abs(n - i) == 1, pipe = false;
+        for (int y = Math.max(f, fn + 1), to = Math.max(level, f + 1); y <= to; y++) {
+            boolean out = land.wall(i, Math.max(y, f + 1), x), in = land.wall(n, y, x);
+            pipe |= out || in;
+            if (out == in && (y == f || land.open(i, y)) && land.open(n, y)) return true;   // (two pipes side by side are one)
+        }
+        return !pipe;
     }
 
     private End end(int i, int f) {
