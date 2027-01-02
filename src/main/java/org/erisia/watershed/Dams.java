@@ -95,9 +95,7 @@ final class Dams {
 
         void put(ServerLevel level, BlockPos p) {
             if (!(level.getBlockEntity(p) instanceof StreamBedEntity e)) return;
-            float[] a = new float[pieces.size()];
-            for (int k = 0; k < a.length; k++) a[k] = pieces.get(k);
-            e.set(host.orElse(null), a);
+            e.set(host.orElse(null), StreamBedEntity.floats(pieces));
             e.setSpeed(speed);
         }
     }
@@ -344,7 +342,7 @@ final class Dams {
     private static void keepFall(ServerLevel level, BlockPos p, BlockState fall, int bed) {
         Data data = Data.get(level);
         if (data.ledger.containsKey(p)) return;
-        for (int y = Math.min(bed + 3, p.getY() - 1); y >= bed - 1; y--) {
+        for (int y = Math.min(bed + Shaper.BED_ABOVE, p.getY() - 1); y >= bed - Shaper.BED_BELOW; y--) {
             var below = bedWas(level, data, p.atY(y));
             if (below.isEmpty() || below.get().host.isEmpty()) continue;
             write(data, new Entry(p, new Cell(fall, Optional.of(new Bed(Optional.empty(), below.get().pieces, 1))), new Cell(Blocks.AIR.defaultBlockState(), Optional.empty()), false));
@@ -494,13 +492,11 @@ final class Dams {
     /** The painted stream's blocks in a column, as it was: the bed and the fall over it. */
     private static List<BlockPos> streamBlocks(ServerLevel level, Data data, int x, int z, int bed) {
         List<BlockPos> out = new ArrayList<>();
-        for (int y = bed + 3; y >= bed - 1; y--) {
-            BlockPos p = new BlockPos(x, y, z);
-            if (!was(data, p, level.getBlockState(p)).is(Registry.STREAM_BED.get())) continue;
-            out.add(p);
-            for (BlockPos f = p.above(); was(data, f, level.getBlockState(f)).is(Registry.STREAM_FALL.get()); f = f.above()) out.add(f);
-            break;
-        }
+        int y = Shaper.bedLevel(bed, at -> was(data, new BlockPos(x, at, z), level.getBlockState(new BlockPos(x, at, z))).is(Registry.STREAM_BED.get()));
+        if (y == Integer.MIN_VALUE) return out;
+        BlockPos p = new BlockPos(x, y, z);
+        out.add(p);
+        for (BlockPos f = p.above(); was(data, f, level.getBlockState(f)).is(Registry.STREAM_FALL.get()); f = f.above()) out.add(f);
         return out;
     }
 
@@ -717,7 +713,7 @@ final class Dams {
     /** The segments' chunks: their stream blocks are looked at again. */
     private static void streams(Collection<Network.Segment> segs) {
         for (var s : segs) {
-            double r = Math.max(0.75, s.width() / 2);
+            double r = s.reach();
             for (int a = (int) Math.floor(Math.min(s.x1(), s.x2()) - r) >> 4; a <= (int) Math.floor(Math.max(s.x1(), s.x2()) + r) >> 4; a++)
                 for (int b = (int) Math.floor(Math.min(s.z1(), s.z2()) - r) >> 4; b <= (int) Math.floor(Math.max(s.z1(), s.z2()) + r) >> 4; b++)
                     streams.add(ChunkPos.pack(a, b));

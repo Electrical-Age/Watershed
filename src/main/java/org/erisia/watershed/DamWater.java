@@ -2,13 +2,13 @@ package org.erisia.watershed;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.SugarCaneBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import org.erisia.watershed.core.Detour;
+import org.erisia.watershed.core.Lines;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -177,7 +177,7 @@ final class DamWater {
             set(b, ground, new Dams.Bed(old.host(), all, falls ? 2 : old.speed()));
         } else if (!ground.getFluidState().isEmpty() || land.water(i, y)) return;   // (the lake it ends in)
         else if (land.soil(i, y)) {
-            if (over - y >= 2 || Shaper.rocky(ground) || ground.is(BlockTags.SNOW) || ground.is(BlockTags.ICE)) ground = Blocks.GRAVEL.defaultBlockState();
+            ground = over - y >= 2 ? Blocks.GRAVEL.defaultBlockState() : Shaper.bedGround(ground);
             set(b, Registry.STREAM_BED.get().defaultBlockState(), new Dams.Bed(Optional.of(ground), pieces, falls ? 2 : 1));
             clear(i, y + 1);
         } else if (land.open(i, y) && ground.getFluidState().isEmpty() && !ground.is(Registry.LETS_THROUGH) && land.state(i, y + 1).is(Registry.LETS_THROUGH)) {
@@ -211,8 +211,8 @@ final class DamWater {
         float[] best = null;
         double bd = Math.max(1, width / 2);
         for (int k = 0; k + 4 < p.size(); k += 5) {
-            double x = p.get(k), z = p.get(k + 1), dx = p.get(k + 2) - x, dz = p.get(k + 3) - z, l2 = dx * dx + dz * dz;
-            double t = l2 == 0 ? 0 : Math.clamp(((0.5 - x) * dx + (0.5 - z) * dz) / l2, 0, 1), d = Math.hypot(x + t * dx - 0.5, z + t * dz - 0.5);
+            double x = p.get(k), z = p.get(k + 1), dx = p.get(k + 2) - x, dz = p.get(k + 3) - z;
+            double t = Lines.along(0.5 - x, 0.5 - z, dx, dz), d = Math.hypot(x + t * dx - 0.5, z + t * dz - 0.5);
             if (d >= bd) continue;
             bd = d;
             best = new float[]{(float) (land.x(i) + x + t * dx), (float) (land.z(i) + z + t * dz)};
@@ -227,8 +227,8 @@ final class DamWater {
         List<Float> p = y == DamLand.NO_BED ? List.of() : bedWas.apply(land.pos(i, y)).map(Dams.Bed::pieces).orElse(List.of());
         double bd = Double.MAX_VALUE;
         for (int k = 0; k + 4 < p.size(); k += 5) {
-            double x = p.get(k), z = p.get(k + 1), dx = p.get(k + 2) - x, dz = p.get(k + 3) - z, l2 = dx * dx + dz * dz;
-            double t = l2 == 0 ? 0 : Math.clamp(((0.5 - x) * dx + (0.5 - z) * dz) / l2, 0, 1);
+            double x = p.get(k), z = p.get(k + 1), dx = p.get(k + 2) - x, dz = p.get(k + 3) - z;
+            double t = Lines.along(0.5 - x, 0.5 - z, dx, dz);
             double a = Math.clamp(x + t * dx, 0, 1), b = Math.clamp(z + t * dz, 0, 1), d = Math.hypot(a - 0.5, b - 0.5);
             if (d < bd) {
                 bd = d;

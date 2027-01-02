@@ -537,12 +537,8 @@ public final class Watershed {
         BlockState host = level.getBlockState(p);
         if (host.is(Registry.STREAM_BED.get()) || host.hasBlockEntity() || !host.getFluidState().isEmpty()
             || !host.isCollisionShapeFullBlock(level, p)) return;
-        if (Shaper.rocky(host) || host.is(net.minecraft.tags.BlockTags.SNOW) || host.is(net.minecraft.tags.BlockTags.ICE))
-            host = Blocks.GRAVEL.defaultBlockState();   // (Baughn: carving bare stone looked wrong; a groove in snow too)
         level.setBlock(p, Registry.STREAM_BED.get().defaultBlockState(), 2 | 16);
-        float[] arr = new float[pieces.size()];
-        for (int i = 0; i < arr.length; i++) arr[i] = pieces.get(i);
-        if (level.getBlockEntity(p) instanceof StreamBedEntity e) e.set(host, arr);
+        if (level.getBlockEntity(p) instanceof StreamBedEntity e) e.set(Shaper.bedGround(host), StreamBedEntity.floats(pieces));
         BlockPos above = p.above();
         if (!level.getBlockState(above).isAir() && clearable(level.getBlockState(above))) level.setBlock(above, Blocks.AIR.defaultBlockState(), 2 | 16);
     }

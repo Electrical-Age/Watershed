@@ -50,7 +50,7 @@ final class PipeWater extends DelegateBlockStateModel {
         boolean x = axis == Direction.Axis.X;
         QuadCollection.Builder qb = new QuadCollection.Builder();
         MutableQuad q = new MutableQuad();
-        int colour = ARGB.multiply(0xFFD4D4D4, 0xFF000000 | BiomeColors.getAverageWaterColor(level, pos));
+        int colour = ARGB.multiply(WaterQuads.COLOUR, 0xFF000000 | BiomeColors.getAverageWaterColor(level, pos));
         for (Direction d : x ? new Direction[]{Direction.UP, Direction.WEST, Direction.EAST} : new Direction[]{Direction.UP, Direction.NORTH, Direction.SOUTH}) {
             if (d != Direction.UP && level.getBlockState(pos.relative(d)).is(state.getBlock()) && !under(level, pos.relative(d))) continue;
             q.reset().setSprite(water, Transparency.TRANSLUCENT).setColor(colour);
@@ -62,9 +62,7 @@ final class PipeWater extends DelegateBlockStateModel {
                 if (x) q.setX(i, d == Direction.WEST ? -OUT : 1 + OUT);
                 else q.setZ(i, d == Direction.NORTH ? -OUT : 1 + OUT);
             }
-            q.setAmbientOcclusion(false);
-            q.setShadeOverride(Direction.UP);
-            qb.addUnculledFace(q.toBakedQuad());
+            WaterQuads.emit(q, qb);
         }
         parts.add(new SimpleModelWrapper(qb.build(), false, water));
     }

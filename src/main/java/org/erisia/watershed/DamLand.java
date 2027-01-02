@@ -43,7 +43,7 @@ import java.util.function.Function;
 public final class DamLand implements Detour.Land {
     static final int HALF = 56, SIZE = 2 * HALF;
     /** No stream bed in the column. */
-    static final int NO_BED = Integer.MIN_VALUE;
+    static final int NO_BED = Integer.MIN_VALUE;   // (as Shaper.bedLevel gives)
     private static final int UNREAD = NO_BED + 1;
     /** How far along the stream and across it blocks still belong to one dam. */
     private static final int REACH = 16;
@@ -94,14 +94,14 @@ public final class DamLand implements Detour.Land {
         for (int a = 0; a < chunksWide; a++)
             for (int b = 0; b < chunksWide; b++) {
                 chunks[b * chunksWide + a] = level.getChunkSource().getChunkNow(cx0 + a, cz0 + b);
-                for (var s : Watershed.network.segmentsIn(cx0 + a, cz0 + b)) if (s.width() >= 0 && !Float.isNaN(s.y())) segs.add(s);
+                for (var s : Watershed.network.segmentsIn(cx0 + a, cz0 + b)) if (s.hasBed()) segs.add(s);
             }
         double[] best = new double[SIZE * SIZE];
         Arrays.fill(best, Double.MAX_VALUE);
         for (var s : segs) {   // (as Shaper.bedAt)
             starts.computeIfAbsent(key(s.x1(), s.z1()), k -> new ArrayList<>()).add(s);
             ends.computeIfAbsent(key(s.x2(), s.z2()), k -> new ArrayList<>()).add(s);
-            double r = Math.max(0.75, s.width() / 2);
+            double r = s.reach();
             for (int a = Math.max(ox, (int) Math.floor(Math.min(s.x1(), s.x2()) - r)); a <= Math.min(ox + SIZE - 1, Math.max(s.x1(), s.x2()) + r); a++)
                 for (int b = Math.max(oz, (int) Math.floor(Math.min(s.z1(), s.z2()) - r)); b <= Math.min(oz + SIZE - 1, Math.max(s.z1(), s.z2()) + r); b++) {
                     double d = s.distance(a + 0.5, b + 0.5);
@@ -153,11 +153,7 @@ public final class DamLand implements Detour.Land {
         if (bedY[i] != UNREAD) return bedY[i];
         int r = NO_BED;
         if (owner[i] != null && chunk(i) != null)
-            for (int y = (int) owner[i].y() + 3; y >= (int) owner[i].y() - 1; y--)
-                if (state(i, y).is(Registry.STREAM_BED.get())) {
-                    r = y;
-                    break;
-                }
+            r = Shaper.bedLevel((int) owner[i].y(), y -> state(i, y).is(Registry.STREAM_BED.get()));
         return bedY[i] = r;
     }
 

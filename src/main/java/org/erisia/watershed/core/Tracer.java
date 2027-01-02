@@ -318,8 +318,7 @@ public final class Tracer {
             int ax = px[i], az = pz[i], bx = px[Math.min(i + 1, m - 1)], bz = pz[Math.min(i + 1, m - 1)];
             for (int x = Math.min(ax, bx) - CORRIDOR; x <= Math.max(ax, bx) + CORRIDOR; x++)
                 for (int z = Math.min(az, bz) - CORRIDOR; z <= Math.max(az, bz) + CORRIDOR; z++) {
-                    double dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
-                    double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+                    double dx = bx - ax, dz = bz - az, t = Lines.along(x - ax, z - az, dx, dz);
                     double ex = ax + t * dx - x, ez = az + t * dz - z, d2 = ex * ex + ez * ez;
                     if (d2 > CORRIDOR * CORRIDOR) continue;
                     int k = (z - z0) * W + (x - x0);

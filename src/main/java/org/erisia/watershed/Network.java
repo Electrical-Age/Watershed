@@ -1,5 +1,6 @@
 package org.erisia.watershed;
 
+import org.erisia.watershed.core.Lines;
 import org.erisia.watershed.core.NetCells;
 
 import java.io.DataInputStream;
@@ -23,10 +24,19 @@ public final class Network {
     public record Segment(float x1, float z1, float x2, float z2, float width, float q, float y, float g) {   // (made on demand from the packed arrays)
         /** Distance from (x, z) to the segment. */
         double distance(double x, double z) {
-            double dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz;
-            double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((x - x1) * dx + (z - z1) * dz) / l2));
+            double dx = x2 - x1, dz = z2 - z1, t = Lines.along(x - x1, z - z1, dx, dz);
             double px = x1 + t * dx - x, pz = z1 + t * dz - z;
             return Math.sqrt(px * px + pz * pz);
+        }
+
+        /** Does it have a bed to paint (known levels, not underground)? */
+        boolean hasBed() {
+            return width >= 0 && !Float.isNaN(y);
+        }
+
+        /** How far from its line a column's middle still belongs to its bed. */
+        double reach() {
+            return Math.max(0.75, width / 2);
         }
     }
 

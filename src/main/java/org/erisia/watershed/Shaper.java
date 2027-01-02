@@ -37,14 +37,23 @@ final class Shaper {
         Network.Segment best = null;
         double bd = Double.MAX_VALUE;
         for (Network.Segment s : segs) {
-            if (s.width() < 0 || Float.isNaN(s.y())) continue;
+            if (!s.hasBed()) continue;
             double d = s.distance(x + 0.5, z + 0.5);
-            if (d <= Math.max(0.75, s.width() / 2) && d < bd) {
+            if (d <= s.reach() && d < bd) {
                 bd = d;
                 best = s;
             }
         }
         return best == null ? null : new Bed((int) best.y(), (int) best.g(), best);
+    }
+
+    /** How far above and below its level in the network a column's bed may have been painted (shape() stops at water, and at ground it doesn't know). */
+    static final int BED_ABOVE = 3, BED_BELOW = 1;
+
+    /** The highest level round the network's (bed) at which a column has its bed, or MIN_VALUE. */
+    static int bedLevel(int bed, java.util.function.IntPredicate isBed) {
+        for (int y = bed + BED_ABOVE; y >= bed - BED_BELOW; y--) if (isBed.test(y)) return y;
+        return Integer.MIN_VALUE;
     }
 
     /** Does the segment run from column (x, z) towards side d (its direction, x1 to x2, is downstream)? */
@@ -83,12 +92,15 @@ final class Shaper {
             || s.is(BlockTags.TERRACOTTA) || s.is(Blocks.SMOOTH_BASALT);
     }
 
+    /** The ground a bed is cut into: gravel for rock, snow and ice (Baughn: carving bare stone looked wrong; a groove in snow too), else the block itself. */
+    static BlockState bedGround(BlockState s) {
+        return rocky(s) || s.is(BlockTags.SNOW) || s.is(BlockTags.ICE) ? Blocks.GRAVEL.defaultBlockState() : s;
+    }
+
     /** What fills under a raised bed: soil under grass, gravel for rock, else the ground's own block. */
     static BlockState fillFor(BlockState top) {
         if (top.is(Blocks.GRASS_BLOCK) || top.is(Blocks.PODZOL) || top.is(Blocks.MYCELIUM) || top.is(Blocks.DIRT_PATH)) return Blocks.DIRT.defaultBlockState();
-        if (rocky(top) || !top.isSolid() || top.hasBlockEntity()) return Blocks.GRAVEL.defaultBlockState();
-        if (top.is(BlockTags.SNOW) || top.is(BlockTags.ICE)) return Blocks.GRAVEL.defaultBlockState();
-        return top;
+        return !top.isSolid() || top.hasBlockEntity() ? Blocks.GRAVEL.defaultBlockState() : bedGround(top);
     }
 
     static boolean fluidNext(ServerLevel level, BlockPos p) {
@@ -170,8 +182,7 @@ final class Shaper {
      */
     static void fall(ServerLevel level, Network net, int x, int y, int z, Fall f, List<Float> pieces) {
         if (!reaches(pieces, f.from())) return;   // (a bank column of a wide stream: AdventurAgent saw water walls on dry gravel)
-        float[] arr = new float[pieces.size()];
-        for (int i = 0; i < arr.length; i++) arr[i] = pieces.get(i);
+        float[] arr = StreamBedEntity.floats(pieces);
         for (int yy = y + 1; yy <= f.top(); yy++) {
             BlockPos p = new BlockPos(x, yy, z);
             BlockState s = level.getBlockState(p);

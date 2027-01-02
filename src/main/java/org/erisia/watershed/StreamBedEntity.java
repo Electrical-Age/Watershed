@@ -50,6 +50,13 @@ public class StreamBedEntity extends BlockEntity {
         super(Registry.STREAM_BED_ENTITY.get(), pos, state);
     }
 
+    /** Pieces from a list, as the painter and the dams make them. */
+    static float[] floats(List<Float> l) {
+        float[] a = new float[l.size()];
+        for (int i = 0; i < a.length; i++) a[i] = l.get(i);
+        return a;
+    }
+
     public void set(BlockState host, float[] pieces) {
         this.host = host;
         this.pieces = pieces;
@@ -83,8 +90,7 @@ public class StreamBedEntity extends BlockEntity {
         super.loadAdditional(in);
         host = in.read("host", BlockState.CODEC).orElse(Blocks.DIRT.defaultBlockState());
         List<Float> l = in.read("pieces", Codec.FLOAT.listOf()).orElse(List.of());
-        pieces = new float[l.size()];
-        for (int i = 0; i < pieces.length; i++) pieces[i] = l.get(i);
+        pieces = floats(l);
         speed = in.getIntOr("speed", 1);
         if (level != null && level.isClientSide()) {
             CLIENT.add(this);

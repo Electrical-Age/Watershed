@@ -1,6 +1,5 @@
 package org.erisia.watershed.client;
 
-import com.mojang.blaze3d.platform.Transparency;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
@@ -90,12 +89,10 @@ final class Slopes {
 
     /** The water over the slope at pixel (px, pz). */
     static void water(MutableQuad q, QuadCollection.Builder qb, Material.Baked water, float[] h, int px, int pz) {
-        q.reset().setSprite(water, Transparency.TRANSLUCENT).setTintIndex(StreamBedModel.TINT_WATER).setColor(0xFFD4D4D4);
+        WaterQuads.start(q, water);
         q.setCubeFace(Direction.UP, px / 16f, 0, pz / 16f, (px + 1) / 16f, 0, (pz + 1) / 16f);
         q.bakeUvsFromPosition();
         for (int i = 0; i < 4; i++) q.setY(i, OVER + at(h, Math.round(q.x(i) * 16), Math.round(q.z(i) * 16)));
-        q.setAmbientOcclusion(false);
-        q.setShadeOverride(Direction.UP);
-        qb.addUnculledFace(q.toBakedQuad());
+        WaterQuads.emit(q, qb);
     }
 }

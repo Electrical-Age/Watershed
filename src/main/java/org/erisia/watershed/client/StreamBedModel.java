@@ -22,6 +22,7 @@ import net.neoforged.neoforge.client.model.block.CustomUnbakedBlockStateModel;
 import net.neoforged.neoforge.client.model.quad.MutableQuad;
 import org.erisia.watershed.StreamBedEntity;
 import org.erisia.watershed.core.Hash;
+import org.erisia.watershed.core.Lines;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -113,11 +114,11 @@ public final class StreamBedModel implements DynamicBlockStateModel {
             double x1 = p[i], z1 = p[i + 1], x2 = p[i + 2], z2 = p[i + 3];
             double r0 = Math.max(1.5 / 16, p[i + 4] / 2) * (scale == null ? 1 : scale[i / 5]);
             if (r0 <= 0.01) continue;
-            double dx = x2 - x1, dz = z2 - z1, l2 = dx * dx + dz * dz;
+            double dx = x2 - x1, dz = z2 - z1;
             for (int px = -1; px <= 16; px++)
                 for (int pz = -1; pz <= 16; pz++) {
                     double x = (px + 0.5) / 16, z = (pz + 0.5) / 16;
-                    double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((x - x1) * dx + (z - z1) * dz) / l2));
+                    double t = Lines.along(x - x1, z - z1, dx, dz);
                     double ex = x1 + t * dx - x, ez = z1 + t * dz - z;
                     double r = wobble ? Math.max(1.5 / 16, r0 + (Hash.noise(bx * 16 + px, bz * 16 + pz, 5, 11) - 0.5) * 3 / 16) : r0;
                     double f = 1 - Math.sqrt(ex * ex + ez * ez) / r;
@@ -273,7 +274,7 @@ public final class StreamBedModel implements DynamicBlockStateModel {
         for (int px = 0; px < 16; px++)
             for (int pz = 0; pz < 16; pz++) {
                 if (at(wet, px, pz) < 0 || ht[(px + 1) * 18 + pz + 1] >= 16) continue;
-                q.reset().setSprite(water, Transparency.TRANSLUCENT).setTintIndex(TINT_WATER).setColor(0xFFD4D4D4);   // (a touch darker: brighter than vanilla water otherwise)
+                WaterQuads.start(q, water);
                 q.setCubeFace(Direction.UP, px / 16f, WATER, pz / 16f, (px + 1) / 16f, WATER, (pz + 1) / 16f);
                 q.bakeUvsFromPosition();
                 q.setAmbientOcclusion(false);   // (Baughn: dark spots in the water)

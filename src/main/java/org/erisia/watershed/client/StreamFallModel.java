@@ -121,13 +121,11 @@ public final class StreamFallModel implements DynamicBlockStateModel {
     private void front(MutableQuad q, QuadCollection.Builder qb, Direction d, float a, float y0, float y1) {
         boolean x = d.getAxis() == Direction.Axis.X;
         float n = d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 - 0.05f / 16 : 0.05f / 16, b = a + 1 / 16f;
-        q.reset().setSprite(flow, com.mojang.blaze3d.platform.Transparency.TRANSLUCENT).setTintIndex(1).setColor(0xFFD4D4D4);
+        WaterQuads.start(q, flow);
         q.setCubeFace(d, x ? n : a, 0, x ? a : n, x ? n : b, 1, x ? b : n);
         q.bakeUvsFromPosition();
         for (int i = 0; i < 4; i++) q.setY(i, q.y(i) > 0.5f ? y1 : y0);
-        q.setAmbientOcclusion(false);
-        q.setShadeOverride(Direction.UP);
-        qb.addUnculledFace(q.toBakedQuad());
+        WaterQuads.emit(q, qb);
     }
 
     /** The sheet against side d over a0..a1 along it: its open face, both ends, and (top) its surface. */
@@ -138,12 +136,10 @@ public final class StreamFallModel implements DynamicBlockStateModel {
         Direction e0 = x ? Direction.NORTH : Direction.WEST, e1 = x ? Direction.SOUTH : Direction.EAST;
         for (Direction f : new Direction[]{d.getOpposite(), e0, e1, Direction.UP}) {
             if (f == Direction.UP && !top) continue;
-            q.reset().setSprite(f == Direction.UP ? water : flow, com.mojang.blaze3d.platform.Transparency.TRANSLUCENT).setTintIndex(1).setColor(0xFFD4D4D4);
+            WaterQuads.start(q, f == Direction.UP ? water : flow);
             q.setCubeFace(f, new Vector3f(x0, 0, z0), new Vector3f(x1, y1, z1));
             q.bakeUvsFromPosition();
-            q.setAmbientOcclusion(false);
-            q.setShadeOverride(Direction.UP);
-            qb.addUnculledFace(q.toBakedQuad());
+            WaterQuads.emit(q, qb);
         }
     }
 
