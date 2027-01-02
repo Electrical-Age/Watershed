@@ -122,7 +122,7 @@ public final class Climate {
                 if (!c.valid(i)) continue;
                 BiomeClimate b = c.biome[i] >= 0 && c.biome[i] < table.length ? table[c.biome[i]] : null;
                 if (b != null && b.sea()) continue;   // (rain on the sea isn't routed: the sea is an outlet)
-                runoff[i] = (float) bilinear(ro, nc, (x + 0.5) / F - 0.5, (z + 0.5) / F - 0.5);
+                runoff[i] = (float) Bilinear.at(i0 -> ro[i0], nc, (x + 0.5) / F - 0.5, (z + 0.5) / F - 0.5);
             }
     }
 
@@ -137,17 +137,9 @@ public final class Climate {
         return b[b.length / 2];
     }
 
-    static double bilinear(double[] a, int w, double fx, double fz) {
-        fx = Math.max(0, Math.min(w - 1, fx));
-        fz = Math.max(0, Math.min(w - 1, fz));
-        int x0 = (int) Math.floor(fx), z0 = (int) Math.floor(fz), x1 = Math.min(w - 1, x0 + 1), z1 = Math.min(w - 1, z0 + 1);
-        double u = fx - x0, v = fz - z0;
-        return (a[z0 * w + x0] * (1 - u) + a[z0 * w + x1] * u) * (1 - v) + (a[z1 * w + x0] * (1 - u) + a[z1 * w + x1] * u) * v;
-    }
-
     /** Wind at block (x, z), m/s (for the rain cells, step 3). */
     public double[] windAt(int half, double x, double z) {
         double fx = (x + half) / (Cells.CELL * F) - 0.5, fz = (z + half) / (Cells.CELL * F) - 0.5;
-        return new double[]{bilinear(windU, nc, fx, fz), bilinear(windV, nc, fx, fz)};
+        return new double[]{Bilinear.at(i -> windU[i], nc, fx, fz), Bilinear.at(i -> windV[i], nc, fx, fz)};
     }
 }

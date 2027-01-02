@@ -107,12 +107,7 @@ public final class Weather {
 
     /** A coarse field at block (x, z), bilinear, edges held. */
     static double sample(float[] a, double x, double z) {
-        double fx = (x + half) / step - 0.5, fz = (z + half) / step - 0.5;
-        fx = Math.max(0, Math.min(nc - 1, fx));
-        fz = Math.max(0, Math.min(nc - 1, fz));
-        int x0 = (int) fx, z0 = (int) fz, x1 = Math.min(nc - 1, x0 + 1), z1 = Math.min(nc - 1, z0 + 1);
-        double u = fx - x0, v = fz - z0;
-        return (a[z0 * nc + x0] * (1 - u) + a[z0 * nc + x1] * u) * (1 - v) + (a[z1 * nc + x0] * (1 - u) + a[z1 * nc + x1] * u) * v;
+        return org.erisia.watershed.core.Bilinear.at(i -> a[i], nc, (x + half) / step - 0.5, (z + half) / step - 0.5);
     }
 
     /** The cells near (x, z) at time t, test cells included. */

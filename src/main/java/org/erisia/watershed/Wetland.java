@@ -15,19 +15,9 @@ final class Wetland {
     private Wetland() {
     }
 
-    /** Smooth value noise, features ~4 blocks. */
-    static float noise(int x, int z) {
-        float fx = x / 4f, fz = z / 4f;
-        int ix = (int) Math.floor(fx), iz = (int) Math.floor(fz);
-        float u = fx - ix, v = fz - iz;
-        u = u * u * (3 - 2 * u);
-        v = v * v * (3 - 2 * v);
-        float a = Hash.hash(ix, iz, 7), b = Hash.hash(ix + 1, iz, 7), c = Hash.hash(ix, iz + 1, 7), d = Hash.hash(ix + 1, iz + 1, 7);
-        return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
-    }
-
+    /** Ponds in patches about 4 blocks across. */
     static boolean pond(int x, int z) {
-        return noise(x, z) > 0.64f;
+        return Hash.noise(x, z, 4, 7) > 0.64f;
     }
 
     static boolean groundLike(BlockState s) {
@@ -69,7 +59,7 @@ final class Wetland {
                 level.setBlock(above, (Hash.hash(x, z, 19) < 0.3f ? Blocks.FERN : Blocks.SHORT_GRASS).defaultBlockState(), 2 | 16);
                 n++;
             }
-        } else if (noise(x + 913, z - 377) > 0.7f && ground.is(Blocks.GRASS_BLOCK)) {   // (wet ground: patches of mud)
+        } else if (Hash.noise(x + 913, z - 377, 4, 7) > 0.7f && ground.is(Blocks.GRASS_BLOCK)) {   // (wet ground: patches of mud)
             level.setBlock(g, Blocks.MUD.defaultBlockState(), 2 | 16);
             n++;
         }

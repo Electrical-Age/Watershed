@@ -430,11 +430,6 @@ public final class Watershed {
         return s.isAir() || s.canBeReplaced() || s.is(net.minecraft.tags.BlockTags.FLOWERS) || s.is(net.minecraft.tags.BlockTags.REPLACEABLE);
     }
 
-    /**
-     * The real ground under (x, z), from the heightmap's top block down: floating blocks (rift debris, AdventurAgent saw
-     * a stream run over riftstone at y 207 and pour 140 blocks; or an overhang) are skipped where 3+ blocks of air or
-     * fluid lie under them within 48 blocks; at most 4 such hops.
-     */
     /** Why the painter left stream columns alone (column key -> reason; for /watershed why, this session). */
     static final java.util.Map<Long, String> skips = new java.util.HashMap<>();
 
@@ -447,6 +442,11 @@ public final class Watershed {
         return false;
     }
 
+    /**
+     * The real ground under (x, z), from the heightmap's top block down: floating blocks (rift debris, AdventurAgent saw
+     * a stream run over riftstone at y 207 and pour 140 blocks; or an overhang) are skipped where 3+ blocks of air or
+     * fluid lie under them within 48 blocks; at most 4 such hops.
+     */
     static int ground(ServerLevel level, int x, int z, int top) {
         int y = top;
         int min = level.getMinY();
@@ -553,18 +553,6 @@ public final class Watershed {
         return boxes;
     }
 
-    /** A painted chunk's stream beds in ice or snow biomes (painted before Baughn ruled them out) back to their ground. */
-    static void thaw(ServerLevel level, LevelChunk c) {
-        List<BlockPos> beds = new java.util.ArrayList<>();
-        for (var be : c.getBlockEntities().values())
-            if (be instanceof StreamBedEntity sb && frozen(level, sb.getBlockPos().getX(), sb.getBlockPos().getY() + 1, sb.getBlockPos().getZ()))
-                beds.add(sb.getBlockPos());
-        for (BlockPos p : beds)
-            if (level.getBlockEntity(p) instanceof StreamBedEntity sb)
-                level.setBlock(p, sb.host != null ? sb.host : Blocks.DIRT.defaultBlockState(), 2 | 16);
-        if (!beds.isEmpty()) c.markUnsaved();
-    }
-
     /** Cold enough for snow here (an ice or snow biome): no streams or lakes at all (Baughn: a lake up there froze; there
      *  shouldn't be one). */
     static boolean frozen(ServerLevel level, int x, int y, int z) {
@@ -642,8 +630,7 @@ public final class Watershed {
         BlockState water = Blocks.WATER.defaultBlockState();
         List<Network.Segment> segs = network.segmentsIn(c.getPos().x(), c.getPos().z());
         // structures' pieces (AdventurAgent: a modded town's plaza between its pieces got wet; now only where a river has no way round)
-        List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = new java.util.ArrayList<>();
-        for (var st : level.structureManager().startsForStructure(c.getPos().x(), c.getPos().z(), s0 -> true)) boxes.addAll(keepDry(st));
+        List<net.minecraft.world.level.levelgen.structure.BoundingBox> boxes = structureBoxes(level, c);
         List<net.minecraft.world.level.levelgen.structure.BoundingBox> houses = Ruins.boxes(level, c);
         int changed = 0, skipped = 0;
         t1 = System.nanoTime();

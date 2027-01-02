@@ -17,7 +17,12 @@ public final class Hash {
 
     /** A hash of a column and a salt, 0..1 (exclusive; deterministic: chunks agree whatever order they are painted in). */
     public static float hash(int x, int z, int salt) {
-        return (hashInt(x, 0, z, salt) >>> 8) / 16777216f;
+        return hash(x, 0, z, salt);
+    }
+
+    /** The same of a block. */
+    public static float hash(int x, int y, int z, int salt) {
+        return (hashInt(x, y, z, salt) >>> 8) / 16777216f;
     }
 
     /** 32 hashed bits of (x, y, z, seed): Stasis's Noise.hashInt, bit for bit. */

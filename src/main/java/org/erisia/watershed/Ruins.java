@@ -253,7 +253,7 @@ final class Ruins {
     }
 
     private static float roll(BlockPos p, int salt) {
-        return (Hash.hashInt(p.getX(), p.getY(), p.getZ(), salt) >>> 8) / 16777216f;
+        return Hash.hash(p.getX(), p.getY(), p.getZ(), salt);
     }
 
     private static Kit kit(BlockState s) {

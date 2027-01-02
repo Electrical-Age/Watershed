@@ -98,12 +98,7 @@ public final class ClientWeather {
         if (f == null || f.wet() == null || f.wet().length < 5) return 1;
         float[] w = f.wet();
         int n = (int) w[3];
-        double fx = (x - w[0]) / w[2], fz = (z - w[1]) / w[2];
-        fx = Math.max(0, Math.min(n - 1, fx));
-        fz = Math.max(0, Math.min(n - 1, fz));
-        int x0 = (int) Math.min(n - 2, Math.floor(fx)), z0 = (int) Math.min(n - 2, Math.floor(fz));
-        double u = fx - x0, v = fz - z0;
-        return (w[4 + z0 * n + x0] * (1 - u) + w[4 + z0 * n + x0 + 1] * u) * (1 - v) + (w[4 + (z0 + 1) * n + x0] * (1 - u) + w[4 + (z0 + 1) * n + x0 + 1] * u) * v;
+        return org.erisia.watershed.core.Bilinear.at(i -> w[4 + i], n, (x - w[0]) / w[2], (z - w[1]) / w[2]);
     }
 
     /** The level at block (x, z) now: the cells, moved on since the feed, x the climate factor. */

@@ -101,21 +101,17 @@ final class Shaper {
         return false;
     }
 
+    /** Why the last shape() left its column alone (main thread; for /watershed why). */
+    static String skip;
+
     /**
      * Shapes column (x, z) for a bed at y: dug down from the ground's top to y + 1 (logs, plants and snow too), or
      * filled from the top up to y. Not dug beside water (AdventurAgent would see a lake drain into the trench): the bed
      * stays at the highest level where a neighbour is wet. Returns the bed's level, or MIN_VALUE where the ground no
      * longer matches the compute's (built over or dug since) and the column is left alone.
+     * treed: a tree stood here (untree), which the compute may have taken for the ground: the ground is checked
+     * against the bed's level instead (so is ground lower than the compute's).
      */
-    static int shape(ServerLevel level, int x, int z, int top, Bed b) {
-        return shape(level, x, z, top, b, false);
-    }
-
-    /** Why the last shape() left its column alone (main thread; for /watershed why). */
-    static String skip;
-
-    /** treed: a tree stood here (untree), which the compute may have taken for the ground: the ground is checked
-     *  against the bed's level instead (so is ground lower than the compute's). */
     static int shape(ServerLevel level, int x, int z, int top, Bed b, boolean treed) {
         // (lower than the compute's: often a tree it stood on, cleared from a neighbouring column: fine near the bed)
         if (Math.abs(top - b.g) > 3 && !((treed || top < b.g) && Math.abs(top - b.y) <= 3)) {
