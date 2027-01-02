@@ -20,10 +20,10 @@ Kept current by the weekly consolidation (first: 2027-01-02).
 ## Invariants
 
 - **The painter and the dams agree on which columns are a stream's**: both go by `Shaper.bedAt`'s rule (`DamLand` applies it to a whole window at once).
-- **A dam's water is undone exactly.** Every block the dams change goes through the ledger (`Dams.write`) with what was there before, and into the journal;
+- **A dam's water is undone exactly.** Every block the water replaces goes through the ledger (`Dams.write`) with what was there before, and into the journal;
   read land through `Dams.was` / `DamLand.state`, never the level alone, or the dams' own water is taken for the land.
 - **Water the dams made from nothing drops nothing** (`Dams.made`).
-- **Dams plan only on land that is loaded, painted and in running time** (`DamLand.known`); otherwise they wait. They never load a chunk.
+- **Dams plan only on land that is loaded, painted and in running time** (`DamLand.known`); otherwise they wait. Ask `Watershed.loaded` before reading a neighbouring block.
 
 - **The merge queue runs only unit tests here**: a change to painting, beds or dams also needs the GameTests (src/gameTest) run by hand.
 - **Generated land must not move by accident.** A new hash, salt or rounding in the network, beds or ponds shifts what is

@@ -809,8 +809,8 @@ final class Dams {
             return;
         }
         // (running water comes back after the pond beside it: from that it would fill up and spread)
-        if (to.equals(was) && DamLand.runs(to.state) && Direction.Plane.HORIZONTAL.stream().map(p::relative).anyMatch(n -> level.getBlockState(n).is(Registry.STREAM_POOL.get())
-            && data.ledger.get(n) instanceof Entry o && !DamLand.runs(o.was.state) && !target(data, n, o.was).state.is(Registry.STREAM_POOL.get()))) {
+        if (to.equals(was) && DamLand.runs(to.state) && Direction.Plane.HORIZONTAL.stream().map(p::relative).anyMatch(n -> data.ledger.get(n) instanceof Entry o && !DamLand.runs(o.was.state)
+            && !target(data, n, o.was).state.is(Registry.STREAM_POOL.get()) && (!Watershed.loaded(level, n) || level.getBlockState(n).is(Registry.STREAM_POOL.get())))) {
             later(p);
             return;
         }
@@ -828,7 +828,7 @@ final class Dams {
         if (to.equals(was)) strike(data, p);
         else write(data, new Entry(p, was, to, false));
         // (no neighbour updates, as the painter; but water that ran from a bucket or beside a pond dries up)
-        boolean told = water || cur.is(Registry.STREAM_POOL.get()) && Direction.Plane.HORIZONTAL.stream().anyMatch(d -> DamLand.runs(level.getBlockState(p.relative(d))));
+        boolean told = water || cur.is(Registry.STREAM_POOL.get()) && Direction.Plane.HORIZONTAL.stream().map(p::relative).anyMatch(n -> Watershed.loaded(level, n) && DamLand.runs(level.getBlockState(n)));
         level.setBlock(p, to.state, told ? 3 : 2 | 16);
         if (e != null && pooled(e)) for (BlockPos pad : List.of(p, p.above()))
             if (level.getBlockState(pad).is(Blocks.LILY_PAD) && !level.getBlockState(pad).canSurvive(level, pad)) level.destroyBlock(pad, true);
