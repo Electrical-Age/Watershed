@@ -10,7 +10,11 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -18,8 +22,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.level.BlockDropsEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
 
 import java.io.IOException;
@@ -63,6 +69,7 @@ final class DamGameTests {
         TESTS.put("over_a_fall_and_its_lip", p -> overAFall(p, true));
         TESTS.put("a_spring_in_the_valley", DamGameTests::aSpringInTheValley);
         TESTS.put("a_trickle_into_a_pond", DamGameTests::aTrickleIntoAPond);
+        TESTS.put("a_bed_drops_its_ground", DamGameTests::aBedDropsItsGround);
     }
 
     @SubscribeEvent
@@ -298,6 +305,42 @@ final class DamGameTests {
         p.gone(wall);
         p.run();
         p.asBefore("the dam gone");
+    }
+
+    /** A bed drops its ground block once, whoever breaks it; a bed the dams laid over nothing drops nothing. */
+    private static void aBedDropsItsGround(Plot p) {
+        List<ItemStack> dropped = new ArrayList<>();
+        Consumer<BlockDropsEvent> see = e -> {
+            if (e.getState().is(Registry.STREAM_BED.get())) for (var i : e.getDrops()) dropped.add(i.getItem().copy());
+        };
+        NeoForge.EVENT_BUS.addListener(BlockDropsEvent.class, see);
+        try {
+            BlockPos b = p.at(DAM, p.bed(DAM), MID);
+            var drops = Block.getDrops(p.level.getBlockState(b), p.level, b, p.level.getBlockEntity(b));
+            p.check(drops.size() == 1 && drops.getFirst().is(Items.DIRT), "a machine's drops: " + drops);
+            drops = Block.getDrops(p.level.getBlockState(b), p.level, b, null);
+            p.check(drops.size() == 1 && drops.getFirst().is(Items.DIRT), "without its entity given: " + drops);
+            p.level.destroyBlock(b, true);
+            p.check(dropped.size() == 1 && dropped.getFirst().is(Items.DIRT) && dropped.getFirst().getCount() == 1, "broken by the world: " + dropped);
+            dropped.clear();
+            ServerPlayer player = p.t.makeMockServerPlayerInLevel();
+            try {
+                player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+                BlockPos c = p.at(DAM - 2, p.bed(DAM - 2), MID);
+                player.setPos(c.getX() + 0.5, c.getY() + 2, c.getZ() + 0.5);
+                p.check(player.gameMode.destroyBlock(c), "the player breaks it");
+                p.check(dropped.size() == 1 && dropped.getFirst().is(Items.DIRT) && dropped.getFirst().getCount() == 1, "broken by a player: " + dropped);
+            } finally {
+                p.level.getServer().getPlayerList().remove(player);
+            }
+            BlockPos m = p.at(DAM - 4, p.bed(DAM - 4), MID);
+            Dams.Data.get(p.level).ledger.put(m, new Dams.Entry(m, new Dams.Cell(Blocks.AIR.defaultBlockState(), java.util.Optional.empty()), Dams.Cell.at(p.level, m), false));
+            drops = Block.getDrops(p.level.getBlockState(m), p.level, m, p.level.getBlockEntity(m));
+            p.check(drops.isEmpty(), "laid over nothing: " + drops);
+        } finally {
+            NeoForge.EVENT_BUS.unregister(see);
+            Dams.Data.get(p.level).ledger.clear();
+        }
     }
 
     private static void overTheDam(Plot p) {

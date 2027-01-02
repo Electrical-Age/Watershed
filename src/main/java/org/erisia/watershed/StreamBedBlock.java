@@ -1,13 +1,17 @@
 package org.erisia.watershed;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import org.jspecify.annotations.Nullable;
+
+import java.util.List;
 
 /**
  * A stream bed: the ground block a trickle runs over (under a block wide), with a groove two pixels deep along the
@@ -26,10 +30,10 @@ public class StreamBedBlock extends Block implements EntityBlock {
     /** The host's item, named "Stream in Dirt" etc. (Baughn: Jade showed a raw key). Jade shows this name only while
      *  block.watershed.stream_bed has no translation (else the block's own name): keep it out of the lang file. */
     @Override
-    protected net.minecraft.world.item.ItemStack getCloneItemStack(net.minecraft.world.level.LevelReader level, BlockPos pos, BlockState state, boolean includeData) {
+    protected ItemStack getCloneItemStack(net.minecraft.world.level.LevelReader level, BlockPos pos, BlockState state, boolean includeData) {
         BlockState host = level.getBlockEntity(pos) instanceof StreamBedEntity e && e.host != null ? e.host : net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
-        net.minecraft.world.item.ItemStack st = new net.minecraft.world.item.ItemStack(host.getBlock().asItem());
-        if (st.isEmpty()) st = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT);
+        ItemStack st = new ItemStack(host.getBlock().asItem());
+        if (st.isEmpty()) st = new ItemStack(net.minecraft.world.item.Items.DIRT);
         st.set(net.minecraft.core.component.DataComponents.ITEM_NAME,
             net.minecraft.network.chat.Component.translatable("block.watershed.stream_in", host.getBlock().getName()));
         return st;
@@ -46,11 +50,12 @@ public class StreamBedBlock extends Block implements EntityBlock {
         level.addParticle(net.minecraft.core.particles.ParticleTypes.SPLASH, pos.getX() + x, pos.getY() + 0.97, pos.getZ() + z, 0, 0, 0);
     }
 
+    /** What its ground block would drop, whoever or whatever breaks it; nothing where the dams laid it over nothing. */
     @Override
-    public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
-        if (!level.isClientSide() && !player.isCreative() && level.getBlockEntity(pos) instanceof StreamBedEntity e && e.host != null
-            && level instanceof net.minecraft.server.level.ServerLevel sl && !Dams.made(sl, pos))
-            Block.dropResources(e.host, sl, pos, null, player, player.getMainHandItem());
-        return super.playerWillDestroy(level, pos, state, player);
+    protected List<ItemStack> getDrops(BlockState state, LootParams.Builder params) {
+        BlockPos pos = BlockPos.containing(params.getParameter(LootContextParams.ORIGIN));
+        BlockEntity be = params.getOptionalParameter(LootContextParams.BLOCK_ENTITY);
+        if (be == null) be = params.getLevel().getBlockEntity(pos);   // (some callers don't give it)
+        return be instanceof StreamBedEntity e && e.host != null && !Dams.made(params.getLevel(), pos) ? e.host.getDrops(params) : List.of();
     }
 }
