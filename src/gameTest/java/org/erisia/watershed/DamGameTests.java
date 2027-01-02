@@ -70,6 +70,7 @@ final class DamGameTests {
         TESTS.put("a_spring_in_the_valley", DamGameTests::aSpringInTheValley);
         TESTS.put("a_trickle_into_a_pond", DamGameTests::aTrickleIntoAPond);
         TESTS.put("a_bed_drops_its_ground", DamGameTests::aBedDropsItsGround);
+        TESTS.put("a_pond_at_unloaded_land", DamGameTests::aPondAtUnloadedLand);
     }
 
     @SubscribeEvent
@@ -341,6 +342,28 @@ final class DamGameTests {
             NeoForge.EVENT_BUS.unregister(see);
             Dams.Data.get(p.level).ledger.clear();
         }
+    }
+
+    /** A pond's block at the edge of what is loaded neither loads the chunk next to it nor leaves the water running there behind. */
+    private static void aPondAtUnloadedLand(Plot p) {
+        int cx = (p.x0 >> 4) + 4, cz = (p.z0 >> 4) + 64;   // (far from any plot's forced chunks)
+        p.level.getChunk(cx, cz);
+        BlockPos b = new BlockPos((cx << 4) + 15, Y, (cz << 4) + 8), n = b.east();
+        p.check(Watershed.loaded(p.level, b) && !Watershed.loaded(p.level, n), "the edge of what is loaded");
+        BlockState pool = Registry.STREAM_POOL.get().defaultBlockState();
+        p.level.setBlock(b, pool, 2 | 16);
+        Dams.Data.get(p.level).ledger.put(b, new Dams.Entry(b, new Dams.Cell(Blocks.AIR.defaultBlockState(), java.util.Optional.empty()), new Dams.Cell(pool, java.util.Optional.empty()), false));
+        Dams.touched(p.level, b);
+        for (int i = 0; i < 100; i++) p.tick();
+        p.check(!Watershed.loaded(p.level, n), "the chunk next to it isn't loaded");
+        p.check(p.level.getBlockState(b) == pool, "the pond waits");
+        p.level.getChunk(cx + 1, cz);
+        p.level.setBlock(n, Blocks.WATER.defaultBlockState().setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 1), 2 | 16);
+        p.level.getFluidTicks().clearArea(new net.minecraft.world.level.levelgen.structure.BoundingBox(n));   // (from being placed)
+        p.check(!p.level.getFluidTicks().hasScheduledTick(n, p.level.getFluidState(n).getType()), "the water there rests");
+        for (int i = 0; i < 100; i++) p.tick();
+        p.check(p.level.getBlockState(b).isAir(), "the pond goes");
+        p.check(p.level.getFluidTicks().hasScheduledTick(n, p.level.getFluidState(n).getType()), "and the water there is told");
     }
 
     private static void overTheDam(Plot p) {

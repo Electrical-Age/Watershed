@@ -825,6 +825,11 @@ final class Dams {
                 level.setBlock(p, cur.setValue(BlockStateProperties.WATERLOGGED, false), 2 | 16);
             return;
         }
+        // (a pond's block waits for the chunks beside it: water that runs there has to be told when it goes)
+        if (cur.is(Registry.STREAM_POOL.get()) && !to.state.is(Registry.STREAM_POOL.get()) && Direction.Plane.HORIZONTAL.stream().anyMatch(d -> !Watershed.loaded(level, p.relative(d)))) {
+            later(p);
+            return;
+        }
         if (to.equals(was)) strike(data, p);
         else write(data, new Entry(p, was, to, false));
         // (no neighbour updates, as the painter; but water that ran from a bucket or beside a pond dries up)
