@@ -6,7 +6,10 @@ import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.core.Direction;
 import net.neoforged.neoforge.client.model.quad.MutableQuad;
 
-/** The streams' water, drawn alike in beds, falls, over slopes and in pipes. */
+/**
+ * The streams' water, in one colour wherever it is drawn. A bed's surface (StreamBedModel) uses start() alone: it has never set the shade
+ * override. A pipe's water (PipeWater) uses emit() alone: its tint is in the colour, as the pipe's own model has no tint for water.
+ */
 final class WaterQuads {
     /** A touch darker: brighter than vanilla water otherwise. */
     static final int COLOUR = 0xFFD4D4D4;

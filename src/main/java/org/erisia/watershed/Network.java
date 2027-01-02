@@ -29,7 +29,7 @@ public final class Network {
             return Math.sqrt(px * px + pz * pz);
         }
 
-        /** Does it have a bed to paint (known levels, not underground)? */
+        /** Does it have a bed to paint (known levels, and not a spring's marker, whose width is negative)? */
         boolean hasBed() {
             return width >= 0 && !Float.isNaN(y);
         }

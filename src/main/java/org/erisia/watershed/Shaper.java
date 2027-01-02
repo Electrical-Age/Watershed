@@ -47,7 +47,7 @@ final class Shaper {
         return best == null ? null : new Bed((int) best.y(), (int) best.g(), best);
     }
 
-    /** How far above and below its level in the network a column's bed may have been painted (shape() stops at water, and at ground it doesn't know). */
+    /** How far above and below its level in the network a column's bed is looked for (shape() leaves it higher beside water; a block below is only margin). */
     static final int BED_ABOVE = 3, BED_BELOW = 1;
 
     /** The highest level round the network's (bed) at which a column has its bed, or MIN_VALUE. */
