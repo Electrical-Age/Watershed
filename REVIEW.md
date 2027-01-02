@@ -8,10 +8,10 @@ Kept current by the weekly consolidation (first: 2027-01-02).
 
 | Need | Use | Not |
 |---|---|---|
-| A hash of a column or a block, smooth noise | `core/Hash`: `hash(x, z, salt)`, `hash(x, y, z, salt)` (0..1), `hashInt`, `noise(x, z, scale, salt)`; free of Minecraft, for core, server and client | an XOR hash, a private noise (`core/Tracer` has its own in double: changing it moves every stream at the next compute) |
-| A value between the points of a coarse grid | `core/Bilinear.at(cell, n, fx, fz)` (edges held) | the four-point sum again |
+| A hash of a column or a block, smooth noise | `core/Hash`: `hash(x, z, salt)`, `hash(x, y, z, salt)` (0..1), `hashInt`, `noise(x, z, scale, salt)`; free of Minecraft, for core, server and client | an XOR hash, a private noise (`core/Tracer` keeps two of its own in double, `noise` and `wobble`: changing them moves every stream at the next compute) |
+| A value between the points of a coarse grid | `core/Bilinear.at(cell, n, fx, fz)` (edges held) | the four-point sum again (but for `Tracer.wobble`) |
 | Structures a chunk's water keeps out of | `Watershed.structureBoxes`; villages' houses `Ruins.boxes` | a loop over `startsForStructure` |
-| Was this block placed by somebody | the dams' list (`Dams`, `Data.placed`) | `naturalBlock`, which asks what kind of block it is |
+| Was this block placed by somebody | `placed.contains(p) \|\| !DamLand.natural(state)`: the dams' list (`Data.placed`) holds only natural-looking blocks near streams | the list alone, or `naturalBlock` alone |
 
 ## Invariants
 
