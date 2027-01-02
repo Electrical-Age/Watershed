@@ -311,7 +311,7 @@ final class DamGameTests {
     private static void aBedDropsItsGround(Plot p) {
         List<ItemStack> dropped = new ArrayList<>();
         Consumer<BlockDropsEvent> see = e -> {
-            if (e.getState().is(Registry.STREAM_BED.get())) for (var i : e.getDrops()) dropped.add(i.getItem().copy());
+            for (var i : e.getDrops()) dropped.add(i.getItem().copy());   // (whatever state it is for: a second drop may come as the ground's)
         };
         NeoForge.EVENT_BUS.addListener(BlockDropsEvent.class, see);
         try {
