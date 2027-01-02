@@ -825,15 +825,15 @@ final class Dams {
                 level.setBlock(p, cur.setValue(BlockStateProperties.WATERLOGGED, false), 2 | 16);
             return;
         }
-        // (a pond's block waits for the chunks beside it: water that runs there has to be told when it goes)
-        if (cur.is(Registry.STREAM_POOL.get()) && !to.state.is(Registry.STREAM_POOL.get()) && Direction.Plane.HORIZONTAL.stream().anyMatch(d -> !Watershed.loaded(level, p.relative(d)))) {
+        // (a pond's water changes only once the chunks beside it are there: water that runs in them has to be told)
+        if ((water || cur.is(Registry.STREAM_POOL.get())) && Direction.Plane.HORIZONTAL.stream().anyMatch(d -> !Watershed.loaded(level, p.relative(d)))) {
             later(p);
             return;
         }
         if (to.equals(was)) strike(data, p);
         else write(data, new Entry(p, was, to, false));
         // (no neighbour updates, as the painter; but water that ran from a bucket or beside a pond dries up)
-        boolean told = water || cur.is(Registry.STREAM_POOL.get()) && Direction.Plane.HORIZONTAL.stream().map(p::relative).anyMatch(n -> Watershed.loaded(level, n) && DamLand.runs(level.getBlockState(n)));
+        boolean told = water || cur.is(Registry.STREAM_POOL.get()) && Direction.Plane.HORIZONTAL.stream().map(p::relative).anyMatch(n -> DamLand.runs(level.getBlockState(n)));
         level.setBlock(p, to.state, told ? 3 : 2 | 16);
         if (e != null && pooled(e)) for (BlockPos pad : List.of(p, p.above()))
             if (level.getBlockState(pad).is(Blocks.LILY_PAD) && !level.getBlockState(pad).canSurvive(level, pad)) level.destroyBlock(pad, true);
